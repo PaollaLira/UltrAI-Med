@@ -22,7 +22,7 @@ export default defineConfig(() => {
           name: 'UltrAI Med — Copiloto de Ultrassonografia',
           short_name: 'UltrAI Med',
           description:
-            'Sistema de apoio diagnóstico e laudos padronizados em ultrassonografia para médicos radiologistas.',
+            'Copiloto de ultrassonografia com IA: capture ou envie imagens do exame para análise e laudos padronizados em 4 seções, acesse medidas referenciais (fetal, pediatria e adulto) com calculadoras obstétricas, volumétricas e clínicas integradas, e discuta casos com imagens no chat baseado na literatura médica.',
           theme_color: '#0f172a',
           background_color: '#09142B',
           display: 'standalone',
@@ -50,6 +50,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [

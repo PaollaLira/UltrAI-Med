@@ -1,9 +1,13 @@
 import "dotenv/config";
 import express from "express";
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
+import { getApps, getApp, initializeApp as initializeAdminApp } from "firebase-admin/app";
+import { getAuth as getAdminAuth } from "firebase-admin/auth";
+import Stripe from "stripe";
+import firebaseConfig from "./firebase-applet-config.json" with { type: "json" };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,6 +15,1179 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 
 type AppLang = "pt" | "en" | "es";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB max decoded image size
+const ANALYZE_PER_MINUTE_LIMIT = 8;
+const ANALYZE_DAILY_LIMIT = 80;
+const CHAT_PER_MINUTE_LIMIT = 15;
+const CHAT_DAILY_LIMIT = 180;
+const PROFILE_CACHE_TTL_MS = 60_000;
+const STRIPE_STATUS_CACHE_TTL_MS = 60_000;
+const TRIAL_PERIOD_DAYS = 3;
+
+type BillingPhase = "trial" | "month1_activation" | "recurring_monthly" | "none";
+type BillingRegion = "br" | "latam" | "us" | "eu";
+type BillingCurrency = "brl" | "usd" | "eur";
+
+interface RegionPricingConfig {
+  region: BillingRegion;
+  currency: BillingCurrency;
+  month1Amount: number;
+  monthlyAmount: number;
+  lookupMonth1: string;
+  lookupMonthly: string;
+  month1ProductName: string;
+  month1ProductDescription: string;
+  monthlyProductName: string;
+  monthlyProductDescription: string;
+  month1PriceNickname: string;
+  monthlyPriceNickname: string;
+}
+
+const REGION_PRICING_CONFIG: Record<BillingRegion, RegionPricingConfig> = {
+  br: {
+    region: "br",
+    currency: "brl",
+    month1Amount: 3990,
+    monthlyAmount: 990,
+    lookupMonth1: "ultrai_med_month1_3990_brl",
+    lookupMonthly: "ultrai_med_monthly_990_brl",
+    month1ProductName: "UltrAI Med (1º mês R$ 39,90 • depois R$ 9,90/mês)",
+    month1ProductDescription:
+      "Obs.: os R$ 39,90 referem-se apenas ao 1º mês após os 3 dias grátis. A partir do 2º mês, a renovação cai automaticamente para R$ 9,90/mês. Cancele quando quiser.",
+    monthlyProductName: "UltrAI Med",
+    monthlyProductDescription:
+      "Assinatura mensal contínua (R$ 9,90/mês) — Copiloto médico de ultrassonografia diagnóstica com laudos estruturados e assistente clínico.",
+    month1PriceNickname: "UltrAI Med BR — 1º Mês R$ 39,90 (depois R$ 9,90/mês)",
+    monthlyPriceNickname: "UltrAI Med BR — Assinatura Mensal (R$ 9,90/mês)",
+  },
+  latam: {
+    region: "latam",
+    currency: "usd",
+    month1Amount: 1290,
+    monthlyAmount: 390,
+    lookupMonth1: "ultrai_med_latam_month1_1290_usd",
+    lookupMonthly: "ultrai_med_latam_monthly_390_usd",
+    month1ProductName: "UltrAI Med LatAm (1er mes US$ 12.90 • luego US$ 3.90/mes)",
+    month1ProductDescription:
+      "Nota: US$ 12.90 aplica solo al 1er mes tras los 3 días gratis; desde el 2º mes baja automáticamente a US$ 3.90/mes. / Month 1 only; US$ 3.90/mo from Month 2.",
+    monthlyProductName: "UltrAI Med LatAm",
+    monthlyProductDescription:
+      "Monthly subscription (US$ 3.90/mo) — Diagnostic ultrasound medical copilot with structured reports and clinical assistant.",
+    month1PriceNickname: "UltrAI Med LatAm — Month 1 US$ 12.90 (then US$ 3.90/mo)",
+    monthlyPriceNickname: "UltrAI Med LatAm — Monthly (US$ 3.90/mo)",
+  },
+  us: {
+    region: "us",
+    currency: "usd",
+    month1Amount: 1990,
+    monthlyAmount: 490,
+    lookupMonth1: "ultrai_med_us_month1_1990_usd",
+    lookupMonthly: "ultrai_med_us_monthly_490_usd",
+    month1ProductName: "UltrAI Med (Month 1 US$ 19.90 • then US$ 4.90/mo)",
+    month1ProductDescription:
+      "Note: US$ 19.90 applies to Month 1 only after your 3-day free trial. From Month 2 onward, renewal automatically drops to US$ 4.90/month. Cancel anytime.",
+    monthlyProductName: "UltrAI Med Global",
+    monthlyProductDescription:
+      "Monthly subscription (US$ 4.90/mo) — Diagnostic ultrasound medical copilot with structured reports and clinical assistant.",
+    month1PriceNickname: "UltrAI Med US/Global — Month 1 US$ 19.90 (then US$ 4.90/mo)",
+    monthlyPriceNickname: "UltrAI Med US/Global — Monthly (US$ 4.90/mo)",
+  },
+  eu: {
+    region: "eu",
+    currency: "eur",
+    month1Amount: 1990,
+    monthlyAmount: 490,
+    lookupMonth1: "ultrai_med_eu_month1_1990_eur",
+    lookupMonthly: "ultrai_med_eu_monthly_490_eur",
+    month1ProductName: "UltrAI Med Europe (Month 1 € 19.90 • then € 4.90/mo)",
+    month1ProductDescription:
+      "Note: € 19.90 applies to Month 1 only after your 3-day free trial. From Month 2 onward, renewal automatically drops to € 4.90/month. Cancel anytime.",
+    monthlyProductName: "UltrAI Med Europe",
+    monthlyProductDescription:
+      "Monthly subscription (€ 4.90/mo) — Diagnostic ultrasound medical copilot with structured reports and clinical assistant.",
+    month1PriceNickname: "UltrAI Med Europe — Month 1 € 19.90 (then € 4.90/mo)",
+    monthlyPriceNickname: "UltrAI Med Europe — Monthly (€ 4.90/mo)",
+  },
+};
+
+function parseBillingRegion(raw?: unknown): BillingRegion {
+  if (raw === "br" || raw === "latam" || raw === "us" || raw === "eu") {
+    return raw;
+  }
+  return "br";
+}
+
+function formatRegionAmount(
+  region: BillingRegion,
+  lang: AppLang,
+  kind: "zero" | "month1" | "monthly"
+): string {
+  const cfg = REGION_PRICING_CONFIG[region];
+  const cents =
+    kind === "zero" ? 0 : kind === "month1" ? cfg.month1Amount : cfg.monthlyAmount;
+  const decimalSep = lang === "en" || cfg.currency === "usd" && lang === "es" ? "." : ",";
+  const valueStr = (cents / 100).toFixed(2).replace(".", decimalSep);
+  if (cfg.currency === "brl") return `R$ ${valueStr}`;
+  if (cfg.currency === "eur") return `€ ${valueStr}`;
+  return `US$ ${valueStr}`;
+}
+
+interface ServerBillingSnapshot {
+  stripeConfigured: boolean;
+  hasAccess: boolean;
+  subscriptionStatus: "trial" | "active" | "expired";
+  daysRemaining: number;
+  eligibleForTrial: boolean;
+  requiresActivationFee: boolean;
+  cancelAtPeriodEnd: boolean;
+  currentPeriodEnd?: string;
+  trialEnd?: string;
+  billingPhase: BillingPhase;
+  stripeStatus?: string;
+  expiresAtMs?: number;
+  region?: BillingRegion;
+  currency?: BillingCurrency;
+  month1Display?: string;
+  monthlyDisplay?: string;
+}
+
+interface RegionStripePrices {
+  month1PriceId: string;
+  monthlyPriceId: string;
+}
+
+interface CachedUserAccess {
+  allowed: boolean;
+  code?: "SUBSCRIPTION_EXPIRED" | "PROFILE_NOT_FOUND";
+  subscriptionStatus: "trial" | "active" | "expired";
+  daysRemaining: number;
+  expiresAtMs?: number;
+  cachedAt: number;
+}
+
+const userAccessCache = new Map<string, CachedUserAccess>();
+const stripeBillingCache = new Map<
+  string,
+  { snapshot: ServerBillingSnapshot; cachedAt: number }
+>();
+const uidToStripeCustomerId = new Map<string, string>();
+const minuteRequestTimestamps = new Map<string, number[]>();
+const dailyQuotaCounts = new Map<string, { dateKey: string; count: number }>();
+
+let cachedStripeClient: Stripe | null = null;
+let cachedStripeSecretKey = "";
+const cachedStripePricesByRegion = new Map<BillingRegion, RegionStripePrices>();
+const ensureStripePricesPromises = new Map<BillingRegion, Promise<RegionStripePrices>>();
+
+function getStripeClient(): Stripe | null {
+  const key = process.env.STRIPE_SECRET_KEY?.trim();
+  if (!key || key === "MY_STRIPE_SECRET_KEY") {
+    return null;
+  }
+  if (!cachedStripeClient || cachedStripeSecretKey !== key) {
+    cachedStripeClient = new Stripe(key);
+    cachedStripeSecretKey = key;
+    cachedStripePricesByRegion.clear();
+    ensureStripePricesPromises.clear();
+  }
+  return cachedStripeClient;
+}
+
+function invalidateUserBillingCache(uid: string): void {
+  userAccessCache.delete(uid);
+  stripeBillingCache.delete(uid);
+}
+
+function resolveTrustedOrigin(req: Request): string {
+  const hostHeader = req.get("host")?.trim();
+  const forwardedProto =
+    typeof req.headers["x-forwarded-proto"] === "string"
+      ? req.headers["x-forwarded-proto"].split(",")[0].trim()
+      : "";
+  const proto =
+    forwardedProto === "https" || forwardedProto === "http"
+      ? forwardedProto
+      : req.secure
+      ? "https"
+      : "http";
+
+  const appUrlRaw = process.env.APP_URL?.trim();
+  let appOrigin: string | null = null;
+  if (appUrlRaw && appUrlRaw !== "MY_APP_URL") {
+    try {
+      const parsedApp = new URL(appUrlRaw);
+      if (parsedApp.protocol === "https:" || parsedApp.protocol === "http:") {
+        appOrigin = parsedApp.origin;
+      }
+    } catch {
+      appOrigin = null;
+    }
+  }
+
+  const originHeader = req.headers.origin;
+  if (typeof originHeader === "string" && originHeader.trim()) {
+    try {
+      const parsedOrigin = new URL(originHeader.trim());
+      if (parsedOrigin.protocol === "https:" || parsedOrigin.protocol === "http:") {
+        if (
+          (hostHeader && parsedOrigin.host === hostHeader) ||
+          (appOrigin && parsedOrigin.origin === appOrigin)
+        ) {
+          return parsedOrigin.origin;
+        }
+      }
+    } catch {
+      // ignore invalid origin header
+    }
+  }
+
+  if (hostHeader && /^[a-zA-Z0-9._:-]+$/.test(hostHeader)) {
+    return `${proto}://${hostHeader}`;
+  }
+
+  return appOrigin || `http://localhost:${PORT}`;
+}
+
+async function ensureStripePricesForRegion(
+  stripe: Stripe,
+  region: BillingRegion
+): Promise<RegionStripePrices> {
+  const cached = cachedStripePricesByRegion.get(region);
+  if (cached) return cached;
+  const inflight = ensureStripePricesPromises.get(region);
+  if (inflight) return inflight;
+
+  const cfg = REGION_PRICING_CONFIG[region];
+
+  const promise = (async (): Promise<RegionStripePrices> => {
+    const listedPrices = await stripe.prices.list({
+      lookup_keys: [cfg.lookupMonth1, cfg.lookupMonthly],
+      active: true,
+      limit: 10,
+      expand: ["data.product"],
+    });
+
+    const matchedMonth1Price = listedPrices.data.find(
+      (p) =>
+        p.lookup_key === cfg.lookupMonth1 &&
+        p.unit_amount === cfg.month1Amount &&
+        p.currency === cfg.currency &&
+        p.metadata?.tierVersion === "v2"
+    );
+    let month1PriceId = matchedMonth1Price?.id;
+
+    const matchedMonthlyPrice = listedPrices.data.find(
+      (p) =>
+        p.lookup_key === cfg.lookupMonthly &&
+        p.unit_amount === cfg.monthlyAmount &&
+        p.currency === cfg.currency
+    );
+    let monthlyPriceId = matchedMonthlyPrice?.id;
+
+    // Ensure existing Stripe product names/descriptions stay in sync with current copy
+    if (
+      matchedMonth1Price?.product &&
+      typeof matchedMonth1Price.product === "object" &&
+      !("deleted" in matchedMonth1Price.product && matchedMonth1Price.product.deleted)
+    ) {
+      const prod = matchedMonth1Price.product;
+      if (
+        prod.name !== cfg.month1ProductName ||
+        prod.description !== cfg.month1ProductDescription ||
+        prod.metadata?.billingRegion !== region
+      ) {
+        await stripe.products.update(prod.id, {
+          name: cfg.month1ProductName,
+          description: cfg.month1ProductDescription,
+          metadata: {
+            ...prod.metadata,
+            app: "ultrai_med",
+            billingRegion: region,
+            tier: "month1_v2",
+          },
+        });
+      }
+    }
+
+    if (
+      matchedMonthlyPrice?.product &&
+      typeof matchedMonthlyPrice.product === "object" &&
+      !("deleted" in matchedMonthlyPrice.product && matchedMonthlyPrice.product.deleted)
+    ) {
+      const prod = matchedMonthlyPrice.product;
+      if (
+        prod.name !== cfg.monthlyProductName ||
+        prod.description !== cfg.monthlyProductDescription ||
+        prod.metadata?.billingRegion !== region
+      ) {
+        await stripe.products.update(prod.id, {
+          name: cfg.monthlyProductName,
+          description: cfg.monthlyProductDescription,
+          metadata: {
+            ...prod.metadata,
+            app: "ultrai_med",
+            billingRegion: region,
+            tier: "recurring_monthly",
+          },
+        });
+      }
+    }
+
+    if (!month1PriceId || !monthlyPriceId) {
+      const products = await stripe.products.list({ active: true, limit: 100 });
+
+      const matchesRegion = (prod: Stripe.Product) => {
+        if (prod.metadata?.app !== "ultrai_med") return false;
+        if (region === "br") {
+          return !prod.metadata?.billingRegion || prod.metadata.billingRegion === "br";
+        }
+        return prod.metadata?.billingRegion === region;
+      };
+
+      let monthlyProduct = products.data.find(
+        (prod) => matchesRegion(prod) && prod.metadata?.tier !== "month1_v2"
+      );
+
+      if (!monthlyProduct) {
+        monthlyProduct = await stripe.products.create({
+          name: cfg.monthlyProductName,
+          description: cfg.monthlyProductDescription,
+          metadata: {
+            app: "ultrai_med",
+            billingRegion: region,
+            tier: "recurring_monthly",
+          },
+        });
+      } else if (
+        monthlyProduct.name !== cfg.monthlyProductName ||
+        monthlyProduct.description !== cfg.monthlyProductDescription ||
+        monthlyProduct.metadata?.billingRegion !== region
+      ) {
+        monthlyProduct = await stripe.products.update(monthlyProduct.id, {
+          name: cfg.monthlyProductName,
+          description: cfg.monthlyProductDescription,
+          metadata: {
+            ...monthlyProduct.metadata,
+            app: "ultrai_med",
+            billingRegion: region,
+            tier: "recurring_monthly",
+          },
+        });
+      }
+
+      let month1Product = products.data.find(
+        (prod) => matchesRegion(prod) && prod.metadata?.tier === "month1_v2"
+      );
+
+      if (!month1Product) {
+        month1Product = await stripe.products.create({
+          name: cfg.month1ProductName,
+          description: cfg.month1ProductDescription,
+          metadata: {
+            app: "ultrai_med",
+            billingRegion: region,
+            tier: "month1_v2",
+          },
+        });
+      } else if (
+        month1Product.name !== cfg.month1ProductName ||
+        month1Product.description !== cfg.month1ProductDescription ||
+        month1Product.metadata?.billingRegion !== region
+      ) {
+        month1Product = await stripe.products.update(month1Product.id, {
+          name: cfg.month1ProductName,
+          description: cfg.month1ProductDescription,
+          metadata: {
+            ...month1Product.metadata,
+            app: "ultrai_med",
+            billingRegion: region,
+            tier: "month1_v2",
+          },
+        });
+      }
+
+      if (!month1PriceId) {
+        const createdMonth1 = await stripe.prices.create({
+          product: month1Product.id,
+          unit_amount: cfg.month1Amount,
+          currency: cfg.currency,
+          recurring: { interval: "month", interval_count: 1 },
+          lookup_key: cfg.lookupMonth1,
+          transfer_lookup_key: true,
+          nickname: cfg.month1PriceNickname,
+          metadata: {
+            app: "ultrai_med",
+            billingRegion: region,
+            tier: "month1_activation",
+            tierVersion: "v2",
+          },
+        });
+        month1PriceId = createdMonth1.id;
+      }
+
+      if (!monthlyPriceId) {
+        const createdMonthly = await stripe.prices.create({
+          product: monthlyProduct.id,
+          unit_amount: cfg.monthlyAmount,
+          currency: cfg.currency,
+          recurring: { interval: "month", interval_count: 1 },
+          lookup_key: cfg.lookupMonthly,
+          transfer_lookup_key: true,
+          nickname: cfg.monthlyPriceNickname,
+          metadata: {
+            app: "ultrai_med",
+            billingRegion: region,
+            tier: "recurring_monthly",
+          },
+        });
+        monthlyPriceId = createdMonthly.id;
+      }
+    }
+
+    const resolved: RegionStripePrices = { month1PriceId, monthlyPriceId };
+    cachedStripePricesByRegion.set(region, resolved);
+    return resolved;
+  })().finally(() => {
+    ensureStripePricesPromises.delete(region);
+  });
+
+  ensureStripePricesPromises.set(region, promise);
+  return promise;
+}
+
+function inferRegionFromSubscription(sub: Stripe.Subscription): BillingRegion {
+  const metaRegion = sub.metadata?.billingRegion;
+  if (
+    metaRegion === "br" ||
+    metaRegion === "latam" ||
+    metaRegion === "us" ||
+    metaRegion === "eu"
+  ) {
+    return metaRegion;
+  }
+
+  const itemPrice = sub.items?.data?.[0]?.price;
+  const currency = (itemPrice?.currency || sub.currency || "").toLowerCase();
+  const amount = itemPrice?.unit_amount;
+
+  if (currency === "eur") return "eu";
+  if (currency === "usd") {
+    if (amount === REGION_PRICING_CONFIG.latam.month1Amount || amount === REGION_PRICING_CONFIG.latam.monthlyAmount) {
+      return "latam";
+    }
+    return "us";
+  }
+  return "br";
+}
+
+async function findStripeCustomerByUid(
+  stripe: Stripe,
+  uid: string,
+  email?: string
+): Promise<Stripe.Customer | null> {
+  const cachedCustomerId = uidToStripeCustomerId.get(uid);
+  if (cachedCustomerId) {
+    try {
+      const existing = await stripe.customers.retrieve(cachedCustomerId);
+      if (!("deleted" in existing && existing.deleted)) {
+        return existing;
+      }
+    } catch {
+      uidToStripeCustomerId.delete(uid);
+    }
+  }
+
+  const normalizedEmail = email?.trim().toLowerCase();
+  if (normalizedEmail) {
+    const byEmail = await stripe.customers.list({
+      email: normalizedEmail,
+      limit: 10,
+    });
+    const exactMatch = byEmail.data.find(
+      (c) => c.metadata?.firebaseUid === uid
+    );
+    if (exactMatch) {
+      uidToStripeCustomerId.set(uid, exactMatch.id);
+      return exactMatch;
+    }
+
+    const legacyUnbound = byEmail.data.find((c) => !c.metadata?.firebaseUid);
+    if (legacyUnbound) {
+      const updated = await stripe.customers.update(legacyUnbound.id, {
+        metadata: { ...legacyUnbound.metadata, firebaseUid: uid },
+      });
+      uidToStripeCustomerId.set(uid, updated.id);
+      return updated;
+    }
+  }
+
+  if (/^[a-zA-Z0-9_-]+$/.test(uid)) {
+    try {
+      const searched = await stripe.customers.search({
+        query: `metadata['firebaseUid']:'${uid}'`,
+        limit: 1,
+      });
+      if (searched.data[0]) {
+        uidToStripeCustomerId.set(uid, searched.data[0].id);
+        return searched.data[0];
+      }
+    } catch {
+      // Search index may lag briefly; ignore if unavailable
+    }
+  }
+
+  return null;
+}
+
+async function findOrCreateStripeCustomer(
+  stripe: Stripe,
+  params: { uid: string; email?: string; name?: string }
+): Promise<Stripe.Customer> {
+  const existing = await findStripeCustomerByUid(
+    stripe,
+    params.uid,
+    params.email
+  );
+  if (existing) {
+    if (
+      (params.name && existing.name !== params.name) ||
+      (params.email && existing.email !== params.email.trim().toLowerCase())
+    ) {
+      return stripe.customers.update(existing.id, {
+        ...(params.name ? { name: params.name } : {}),
+        ...(params.email ? { email: params.email.trim().toLowerCase() } : {}),
+      });
+    }
+    return existing;
+  }
+
+  const created = await stripe.customers.create({
+    email: params.email?.trim().toLowerCase(),
+    name: params.name?.trim() || undefined,
+    metadata: { firebaseUid: params.uid },
+  });
+  uidToStripeCustomerId.set(params.uid, created.id);
+  return created;
+}
+
+async function applyBillingScheduleIfNeeded(
+  stripe: Stripe,
+  sub: Stripe.Subscription
+): Promise<Stripe.Subscription> {
+  const planFlow = sub.metadata?.planFlow;
+  if (
+    sub.metadata?.scheduleConfigured === "true" ||
+    sub.schedule ||
+    sub.cancel_at_period_end
+  ) {
+    return sub;
+  }
+
+  const region = inferRegionFromSubscription(sub);
+  const prices = await ensureStripePricesForRegion(stripe, region);
+
+  const isTrialThenMonth1 =
+    planFlow === "trial3d_month1_then_monthly" ||
+    planFlow === "trial3d_3990_then_990";
+  const isActivationThenMonth1 =
+    planFlow === "activation_month1_then_monthly" ||
+    planFlow === "activation3990_then_990";
+
+  if (isTrialThenMonth1 && sub.status === "trialing" && sub.trial_end) {
+    try {
+      const schedule = await stripe.subscriptionSchedules.create({
+        from_subscription: sub.id,
+      });
+      const currentStart = schedule.phases[0]?.start_date ?? sub.start_date;
+      await stripe.subscriptionSchedules.update(schedule.id, {
+        end_behavior: "release",
+        proration_behavior: "none",
+        phases: [
+          {
+            start_date: currentStart,
+            end_date: sub.trial_end,
+            trial_end: sub.trial_end,
+            items: [{ price: prices.month1PriceId, quantity: 1 }],
+            proration_behavior: "none",
+          },
+          {
+            start_date: sub.trial_end,
+            duration: { interval: "month", interval_count: 1 },
+            items: [{ price: prices.month1PriceId, quantity: 1 }],
+            proration_behavior: "none",
+          },
+          {
+            duration: { interval: "month", interval_count: 1 },
+            items: [{ price: prices.monthlyPriceId, quantity: 1 }],
+            proration_behavior: "none",
+          },
+        ],
+      });
+      return await stripe.subscriptions.update(sub.id, {
+        metadata: {
+          ...sub.metadata,
+          billingRegion: region,
+          scheduleConfigured: "true",
+        },
+      });
+    } catch (err) {
+      console.error(`Erro ao configurar SubscriptionSchedule (trial -> month1 -> monthly, ${region}):`, err);
+      return sub;
+    }
+  }
+
+  if (isActivationThenMonth1 && sub.status === "active") {
+    try {
+      const schedule = await stripe.subscriptionSchedules.create({
+        from_subscription: sub.id,
+      });
+      const currentStart = schedule.phases[0]?.start_date ?? sub.start_date;
+      await stripe.subscriptionSchedules.update(schedule.id, {
+        end_behavior: "release",
+        proration_behavior: "none",
+        phases: [
+          {
+            start_date: currentStart,
+            duration: { interval: "month", interval_count: 1 },
+            items: [{ price: prices.month1PriceId, quantity: 1 }],
+            proration_behavior: "none",
+          },
+          {
+            duration: { interval: "month", interval_count: 1 },
+            items: [{ price: prices.monthlyPriceId, quantity: 1 }],
+            proration_behavior: "none",
+          },
+        ],
+      });
+      return await stripe.subscriptions.update(sub.id, {
+        metadata: {
+          ...sub.metadata,
+          billingRegion: region,
+          scheduleConfigured: "true",
+        },
+      });
+    } catch (err) {
+      console.error(`Erro ao configurar SubscriptionSchedule (month1 -> monthly, ${region}):`, err);
+      return sub;
+    }
+  }
+
+  return sub;
+}
+
+function withLocalizedRegionDisplays(
+  snapshot: ServerBillingSnapshot,
+  lang: AppLang
+): ServerBillingSnapshot {
+  if (!snapshot.region) return snapshot;
+  const cfg = REGION_PRICING_CONFIG[snapshot.region];
+  return {
+    ...snapshot,
+    currency: cfg.currency,
+    month1Display: formatRegionAmount(snapshot.region, lang, "month1"),
+    monthlyDisplay: formatRegionAmount(snapshot.region, lang, "monthly"),
+  };
+}
+
+async function getStripeBillingStatusForUser(
+  stripe: Stripe,
+  params: { uid: string; email?: string; forceRefresh?: boolean; lang?: AppLang }
+): Promise<ServerBillingSnapshot> {
+  const lang = params.lang ?? "pt";
+  const now = Date.now();
+  if (!params.forceRefresh) {
+    const cached = stripeBillingCache.get(params.uid);
+    if (
+      cached &&
+      now - cached.cachedAt < STRIPE_STATUS_CACHE_TTL_MS &&
+      (!cached.snapshot.expiresAtMs || now < cached.snapshot.expiresAtMs)
+    ) {
+      return withLocalizedRegionDisplays(cached.snapshot, lang);
+    }
+  }
+
+  const customer = await findStripeCustomerByUid(
+    stripe,
+    params.uid,
+    params.email
+  );
+  if (!customer) {
+    const snapshot: ServerBillingSnapshot = {
+      stripeConfigured: true,
+      hasAccess: false,
+      subscriptionStatus: "expired",
+      daysRemaining: 0,
+      eligibleForTrial: true,
+      requiresActivationFee: true,
+      cancelAtPeriodEnd: false,
+      billingPhase: "none",
+    };
+    stripeBillingCache.set(params.uid, { snapshot, cachedAt: now });
+    return snapshot;
+  }
+
+  const subs = await stripe.subscriptions.list({
+    customer: customer.id,
+    status: "all",
+    limit: 20,
+  });
+
+  const hasPriorSubscription = subs.data.length > 0;
+  const activeOrTrialSub = subs.data.find(
+    (s) => s.status === "active" || s.status === "trialing"
+  );
+
+  if (activeOrTrialSub) {
+    const region = inferRegionFromSubscription(activeOrTrialSub);
+    const cfg = REGION_PRICING_CONFIG[region];
+    const prices = await ensureStripePricesForRegion(stripe, region);
+    const sub = await applyBillingScheduleIfNeeded(stripe, activeOrTrialSub);
+
+    const periodEndSec =
+      sub.items?.data?.[0]?.current_period_end ?? sub.trial_end ?? undefined;
+    const trialEndSec = sub.trial_end ?? undefined;
+    const targetEndMs =
+      sub.status === "trialing" && trialEndSec
+        ? trialEndSec * 1000
+        : periodEndSec
+        ? periodEndSec * 1000
+        : now + 30 * DAY_MS;
+    const daysRemaining = Math.max(1, Math.ceil((targetEndMs - now) / DAY_MS));
+    const currentPrice = sub.items?.data?.[0]?.price;
+    const currentPriceId = currentPrice?.id;
+    const currentPriceAmount = currentPrice?.unit_amount;
+
+    const billingPhase: BillingPhase =
+      sub.status === "trialing"
+        ? "trial"
+        : currentPriceId === prices.month1PriceId ||
+          currentPriceAmount === cfg.month1Amount
+        ? "month1_activation"
+        : "recurring_monthly";
+
+    const snapshot: ServerBillingSnapshot = {
+      stripeConfigured: true,
+      hasAccess: true,
+      subscriptionStatus: sub.status === "trialing" ? "trial" : "active",
+      daysRemaining,
+      eligibleForTrial: false,
+      requiresActivationFee: false,
+      cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end || sub.cancel_at),
+      currentPeriodEnd: periodEndSec
+        ? new Date(periodEndSec * 1000).toISOString()
+        : undefined,
+      trialEnd: trialEndSec
+        ? new Date(trialEndSec * 1000).toISOString()
+        : undefined,
+      billingPhase,
+      stripeStatus: sub.status,
+      expiresAtMs: targetEndMs,
+      region,
+      currency: cfg.currency,
+      month1Display: formatRegionAmount(region, lang, "month1"),
+      monthlyDisplay: formatRegionAmount(region, lang, "monthly"),
+    };
+    stripeBillingCache.set(params.uid, { snapshot, cachedAt: now });
+    return snapshot;
+  }
+
+  let hasPaidInvoice = false;
+  if (hasPriorSubscription) {
+    const invoices = await stripe.invoices.list({
+      customer: customer.id,
+      status: "paid",
+      limit: 10,
+    });
+    hasPaidInvoice = invoices.data.some((inv) => inv.amount_paid > 0);
+  }
+
+  const latestSub = subs.data[0];
+  const inferredLatestRegion = latestSub
+    ? inferRegionFromSubscription(latestSub)
+    : undefined;
+  const snapshot: ServerBillingSnapshot = withLocalizedRegionDisplays(
+    {
+      stripeConfigured: true,
+      hasAccess: false,
+      subscriptionStatus: "expired",
+      daysRemaining: 0,
+      eligibleForTrial: !hasPriorSubscription,
+      requiresActivationFee: !hasPaidInvoice,
+      cancelAtPeriodEnd: Boolean(
+        latestSub?.cancel_at_period_end || latestSub?.cancel_at
+      ),
+      billingPhase: "none",
+      stripeStatus: latestSub?.status,
+      ...(inferredLatestRegion ? { region: inferredLatestRegion } : {}),
+    },
+    lang
+  );
+  stripeBillingCache.set(params.uid, { snapshot, cachedAt: now });
+  return snapshot;
+}
+
+function getUtcDateKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getLang(raw?: unknown): AppLang {
+  return raw === "en" || raw === "es" ? raw : "pt";
+}
+
+function estimateBase64Bytes(base64Data: string): number {
+  const padding = base64Data.endsWith("==") ? 2 : base64Data.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((base64Data.length * 3) / 4) - padding);
+}
+
+function checkAndConsumeUserQuota(
+  uid: string,
+  scope: "analyze" | "chat",
+  lang: AppLang
+): { ok: true } | { ok: false; retryAfterSec: number; message: string } {
+  const now = Date.now();
+  const key = `${scope}:${uid}`;
+
+  const perMinuteLimit =
+    scope === "analyze" ? ANALYZE_PER_MINUTE_LIMIT : CHAT_PER_MINUTE_LIMIT;
+  const dailyLimit =
+    scope === "analyze" ? ANALYZE_DAILY_LIMIT : CHAT_DAILY_LIMIT;
+
+  const recent = (minuteRequestTimestamps.get(key) || []).filter(
+    (ts) => now - ts < 60_000
+  );
+  if (recent.length >= perMinuteLimit) {
+    const oldest = recent[0];
+    const retryAfterSec = Math.max(1, Math.ceil((60_000 - (now - oldest)) / 1000));
+    minuteRequestTimestamps.set(key, recent);
+    return {
+      ok: false,
+      retryAfterSec,
+      message:
+        lang === "en"
+          ? `Too many requests in a short time. Please wait ${retryAfterSec}s before trying again.`
+          : lang === "es"
+          ? `Demasiadas solicitudes en poco tiempo. Espere ${retryAfterSec}s antes de volver a intentarlo.`
+          : `Muitas requisições seguidas. Aguarde ${retryAfterSec}s antes de tentar novamente.`,
+    };
+  }
+
+  const todayKey = getUtcDateKey();
+  const daily = dailyQuotaCounts.get(key);
+  const currentDailyCount = daily && daily.dateKey === todayKey ? daily.count : 0;
+  if (currentDailyCount >= dailyLimit) {
+    return {
+      ok: false,
+      retryAfterSec: 3600,
+      message:
+        lang === "en"
+          ? `Daily usage limit (${dailyLimit} requests) reached for your account. Quota resets tomorrow (UTC).`
+          : lang === "es"
+          ? `Se alcanzó el límite diario (${dailyLimit} solicitudes) de su cuenta. La cuota se restablece mañana (UTC).`
+          : `Limite diário (${dailyLimit} requisições) atingido para sua conta. A cota será renovada amanhã (UTC).`,
+    };
+  }
+
+  recent.push(now);
+  minuteRequestTimestamps.set(key, recent);
+  dailyQuotaCounts.set(key, { dateKey: todayKey, count: currentDailyCount + 1 });
+
+  // Periodic lightweight cleanup to keep Maps bounded
+  if (minuteRequestTimestamps.size > 1000) {
+    for (const [k, list] of minuteRequestTimestamps.entries()) {
+      const fresh = list.filter((ts) => now - ts < 60_000);
+      if (fresh.length === 0) minuteRequestTimestamps.delete(k);
+      else minuteRequestTimestamps.set(k, fresh);
+    }
+  }
+  if (dailyQuotaCounts.size > 2000) {
+    for (const [k, entry] of dailyQuotaCounts.entries()) {
+      if (entry.dateKey !== todayKey) dailyQuotaCounts.delete(k);
+    }
+  }
+
+  return { ok: true };
+}
+
+function getDailyUsedCount(uid: string, scope: "analyze" | "chat"): number {
+  const key = `${scope}:${uid}`;
+  const entry = dailyQuotaCounts.get(key);
+  if (!entry || entry.dateKey !== getUtcDateKey()) return 0;
+  return entry.count;
+}
+
+function getFirebaseAdminAuth() {
+  const projectId = firebaseConfig?.projectId;
+  if (!projectId || projectId === "remixed-project-id") {
+    throw new Error("Firebase projectId is not configured.");
+  }
+  const adminApp = getApps().length
+    ? getApp()
+    : initializeAdminApp({ projectId });
+  return getAdminAuth(adminApp);
+}
+
+async function requireVerifiedFirebaseUser(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  const lang = getLang((req.body as { language?: AppLang } | undefined)?.language ?? req.query?.language);
+
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader !== "string" || !authHeader.startsWith("Bearer ")) {
+    res.status(401).json({
+      error:
+        lang === "en"
+          ? "Authentication required. Please sign in to use AI features."
+          : lang === "es"
+          ? "Autenticación requerida. Inicie sesión para usar la IA."
+          : "Autenticação necessária. Faça login para usar os recursos de IA.",
+    });
+    return;
+  }
+
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken) {
+    res.status(401).json({
+      error:
+        lang === "en"
+          ? "Invalid session token. Please sign in again."
+          : lang === "es"
+          ? "Token de sesión inválido. Inicie sesión nuevamente."
+          : "Token de sessão inválido. Faça login novamente.",
+    });
+    return;
+  }
+
+  try {
+    const decoded = await getFirebaseAdminAuth().verifyIdToken(idToken);
+    if (!decoded.email_verified) {
+      res.status(403).json({
+        error:
+          lang === "en"
+            ? "Please verify your email address before accessing AI analysis."
+            : lang === "es"
+            ? "Verifique su correo electrónico antes de utilizar el análisis con IA."
+            : "Confirme seu e-mail antes de utilizar os recursos de IA.",
+      });
+      return;
+    }
+
+    res.locals.authUser = decoded;
+    res.locals.idToken = idToken;
+    next();
+  } catch {
+    res.status(401).json({
+      error:
+        lang === "en"
+          ? "Your session has expired or is invalid. Please sign in again."
+          : lang === "es"
+          ? "Su sesión ha expirado o no es válida. Inicie sesión nuevamente."
+          : "Sua sessão expirou ou é inválida. Faça login novamente.",
+    });
+  }
+}
+
+async function fetchUserAccessFromFirestore(
+  uid: string,
+  idToken: string
+): Promise<CachedUserAccess> {
+  const now = Date.now();
+  const cached = userAccessCache.get(uid);
+  if (
+    cached &&
+    now - cached.cachedAt < PROFILE_CACHE_TTL_MS &&
+    (!cached.expiresAtMs || now < cached.expiresAtMs)
+  ) {
+    return cached;
+  }
+
+  const projectId = firebaseConfig.projectId;
+  const databaseId = firebaseConfig.firestoreDatabaseId || "(default)";
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(databaseId)}/documents/users/${encodeURIComponent(
+    uid
+  )}`;
+
+  const response = await fetch(url, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+    signal: AbortSignal.timeout(5000),
+  });
+
+  if (response.status === 404) {
+    const result: CachedUserAccess = {
+      allowed: false,
+      code: "PROFILE_NOT_FOUND",
+      subscriptionStatus: "expired",
+      daysRemaining: 0,
+      cachedAt: now,
+    };
+    userAccessCache.set(uid, result);
+    return result;
+  }
+
+  if (!response.ok) {
+    throw new Error(`Firestore access check failed (${response.status})`);
+  }
+
+  const docJson = (await response.json()) as {
+    fields?: {
+      subscriptionStatus?: { stringValue?: string };
+      trialEndsAt?: { timestampValue?: string };
+      subscriptionEndsAt?: { timestampValue?: string };
+    };
+  };
+
+  const fields = docJson.fields || {};
+  const rawStatus = fields.subscriptionStatus?.stringValue;
+  const trialEndsIso = fields.trialEndsAt?.timestampValue;
+  const subscriptionEndsIso = fields.subscriptionEndsAt?.timestampValue;
+
+  if (rawStatus === "active") {
+    const endMs = subscriptionEndsIso ? Date.parse(subscriptionEndsIso) : NaN;
+    if (Number.isFinite(endMs) && endMs > now) {
+      const result: CachedUserAccess = {
+        allowed: true,
+        subscriptionStatus: "active",
+        daysRemaining: Math.max(1, Math.ceil((endMs - now) / DAY_MS)),
+        expiresAtMs: endMs,
+        cachedAt: now,
+      };
+      userAccessCache.set(uid, result);
+      return result;
+    }
+  } else if (rawStatus === "trial") {
+    const trialEndMs = trialEndsIso ? Date.parse(trialEndsIso) : NaN;
+    if (Number.isFinite(trialEndMs) && trialEndMs > now) {
+      const result: CachedUserAccess = {
+        allowed: true,
+        subscriptionStatus: "trial",
+        daysRemaining: Math.max(1, Math.ceil((trialEndMs - now) / DAY_MS)),
+        expiresAtMs: trialEndMs,
+        cachedAt: now,
+      };
+      userAccessCache.set(uid, result);
+      return result;
+    }
+  }
+
+  const expiredResult: CachedUserAccess = {
+    allowed: false,
+    code: "SUBSCRIPTION_EXPIRED",
+    subscriptionStatus: "expired",
+    daysRemaining: 0,
+    cachedAt: now,
+  };
+  userAccessCache.set(uid, expiredResult);
+  return expiredResult;
+}
+
+async function requireActiveSubscriptionOrTrial(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  const lang = getLang((req.body as { language?: AppLang } | undefined)?.language ?? req.query?.language);
+  const authUser = res.locals.authUser as { uid?: string; email?: string } | undefined;
+  const idToken = res.locals.idToken as string | undefined;
+
+  if (!authUser?.uid || !idToken) {
+    res.status(401).json({
+      error:
+        lang === "en"
+          ? "Authentication required."
+          : lang === "es"
+          ? "Autenticación requerida."
+          : "Autenticação necessária.",
+    });
+    return;
+  }
+
+  const stripe = getStripeClient();
+  if (stripe) {
+    try {
+      const billing = await getStripeBillingStatusForUser(stripe, {
+        uid: authUser.uid,
+        email: authUser.email,
+      });
+
+      if (!billing.hasAccess) {
+        res.status(403).json({
+          code: "SUBSCRIPTION_EXPIRED",
+          error:
+            lang === "en"
+              ? "An active card trial or subscription is required to use UltrAI Med AI features."
+              : lang === "es"
+              ? "Se requiere una prueba gratuita o suscripción activa con tarjeta para usar la IA de UltrAI Med."
+              : "É necessário ter uma assinatura ou teste de 3 dias ativo no cartão para utilizar os recursos de IA do UltrAI Med.",
+        });
+        return;
+      }
+
+      res.locals.userAccess = {
+        allowed: true,
+        subscriptionStatus: billing.subscriptionStatus,
+        daysRemaining: billing.daysRemaining,
+        expiresAtMs: billing.expiresAtMs,
+        cachedAt: Date.now(),
+      } satisfies CachedUserAccess;
+      next();
+      return;
+    } catch (err) {
+      console.error("Erro ao validar assinatura Stripe no servidor:", err);
+      res.status(503).json({
+        error:
+          lang === "en"
+            ? "Could not verify your subscription status right now. Please try again in a moment."
+            : lang === "es"
+            ? "No fue posible verificar el estado de su suscripción en este momento. Inténtelo nuevamente."
+            : "Não foi possível validar sua assinatura na Stripe neste momento. Tente novamente em instantes.",
+      });
+      return;
+    }
+  }
+
+  try {
+    const access = await fetchUserAccessFromFirestore(authUser.uid, idToken);
+    if (!access.allowed) {
+      const isMissingProfile = access.code === "PROFILE_NOT_FOUND";
+      res.status(403).json({
+        code: access.code || "SUBSCRIPTION_EXPIRED",
+        error: isMissingProfile
+          ? lang === "en"
+            ? "Profile not found. Please complete your registration in the app."
+            : lang === "es"
+            ? "Perfil no encontrado. Complete su registro en la aplicación."
+            : "Perfil não encontrado. Conclua seu cadastro no aplicativo."
+          : lang === "en"
+            ? "Your 3-day free trial has expired. Please activate a subscription to continue using AI features."
+            : lang === "es"
+            ? "Su período de prueba gratuito de 3 días ha expirado. Active una suscripción para seguir usando la IA."
+            : "Seu período de teste grátis de 3 dias expirou. Ative uma assinatura para continuar utilizando os recursos de IA.",
+      });
+      return;
+    }
+
+    res.locals.userAccess = access;
+    next();
+  } catch (err) {
+    console.error("Erro ao validar assinatura/trial no servidor:", err);
+    res.status(503).json({
+      error:
+        lang === "en"
+          ? "Could not verify your account access right now. Please try again in a moment."
+          : lang === "es"
+          ? "No fue posible verificar el acceso de su cuenta en este momento. Inténtelo nuevamente."
+          : "Não foi possível validar o status da sua conta neste momento. Tente novamente em instantes.",
+    });
+  }
+}
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -422,27 +1599,501 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "25mb" }));
 
-  // Endpoint 1: Análise Estruturada de Ultrassom (Imagem ou Achado em Texto)
-  app.post("/api/analyze-exam", async (req: Request, res: Response) => {
-    try {
-      const {
-        patient,
-        exam,
-        inputMode,
-        imageDataUrl,
-        customFindingText,
-        language,
-      } = req.body as {
-        patient?: PatientContextPayload;
-        exam?: ExamContextPayload;
-        inputMode?: "CAMERA_IMAGE" | "TEXT_FINDING";
-        imageDataUrl?: string;
-        customFindingText?: string;
+  // Endpoints de Assinatura / Pagamento Stripe (Cartão de Crédito multi-região: BR, LatAm, EUA, Europa)
+  app.get(
+    "/api/billing/status",
+    requireVerifiedFirebaseUser,
+    async (req: Request, res: Response) => {
+      const lang = getLang(req.query?.language);
+      const authUser = res.locals.authUser as { uid: string; email?: string };
+      const idToken = res.locals.idToken as string;
+      const forceRefresh = req.query?.refresh === "1";
+
+      const stripe = getStripeClient();
+      if (!stripe) {
+        try {
+          const access = await fetchUserAccessFromFirestore(authUser.uid, idToken);
+          res.json({
+            stripeConfigured: false,
+            hasAccess: access.allowed,
+            subscriptionStatus: access.subscriptionStatus,
+            daysRemaining: access.daysRemaining,
+            eligibleForTrial: false,
+            requiresActivationFee: false,
+            cancelAtPeriodEnd: false,
+            billingPhase: access.subscriptionStatus === "trial" ? "trial" : "none",
+          } satisfies ServerBillingSnapshot);
+        } catch {
+          res.json({
+            stripeConfigured: false,
+            hasAccess: false,
+            subscriptionStatus: "expired",
+            daysRemaining: 0,
+            eligibleForTrial: false,
+            requiresActivationFee: false,
+            cancelAtPeriodEnd: false,
+            billingPhase: "none",
+          } satisfies ServerBillingSnapshot);
+        }
+        return;
+      }
+
+      try {
+        const snapshot = await getStripeBillingStatusForUser(stripe, {
+          uid: authUser.uid,
+          email: authUser.email,
+          forceRefresh,
+          lang,
+        });
+        res.json(snapshot);
+      } catch (err) {
+        console.error("Erro ao consultar /api/billing/status:", err);
+        res.status(503).json({
+          error:
+            lang === "en"
+              ? "Unable to load subscription status from Stripe. Please try again."
+              : lang === "es"
+              ? "No fue posible consultar el estado de su suscripción en Stripe."
+              : "Não foi possível consultar o status da sua assinatura na Stripe. Tente novamente.",
+        });
+      }
+    }
+  );
+
+  app.post(
+    "/api/billing/create-checkout",
+    requireVerifiedFirebaseUser,
+    async (req: Request, res: Response) => {
+      const body = (req.body || {}) as {
         language?: AppLang;
+        name?: string;
+        region?: BillingRegion;
+      };
+      const lang = getLang(body.language);
+      const region = parseBillingRegion(body.region);
+      const authUser = res.locals.authUser as {
+        uid: string;
+        email?: string;
+        name?: string;
       };
 
-      const lang: AppLang = language === "en" || language === "es" ? language : "pt";
-      const ai = getAiClient();
+      const stripe = getStripeClient();
+      if (!stripe) {
+        res.status(503).json({
+          error:
+            lang === "en"
+              ? "Stripe is not configured on the server yet (STRIPE_SECRET_KEY)."
+              : lang === "es"
+              ? "Stripe aún no está configurado en el servidor (STRIPE_SECRET_KEY)."
+              : "A chave STRIPE_SECRET_KEY ainda não está configurada no servidor.",
+        });
+        return;
+      }
+
+      try {
+        const currentStatus = await getStripeBillingStatusForUser(stripe, {
+          uid: authUser.uid,
+          email: authUser.email,
+          forceRefresh: true,
+          lang,
+        });
+
+        if (currentStatus.hasAccess) {
+          res.json({
+            alreadyActive: true,
+            status: currentStatus,
+          });
+          return;
+        }
+
+        const safeName =
+          typeof body.name === "string" && body.name.trim()
+            ? body.name.trim().slice(0, 120)
+            : authUser.name;
+        const customer = await findOrCreateStripeCustomer(stripe, {
+          uid: authUser.uid,
+          email: authUser.email,
+          name: safeName,
+        });
+        const cfg = REGION_PRICING_CONFIG[region];
+
+        // If this Stripe Customer already locked a billing currency from a prior invoice/subscription,
+        // inform the user clearly if they selected a different currency.
+        if (customer.currency && customer.currency.toLowerCase() !== cfg.currency) {
+          const lockedCurrencyUpper = customer.currency.toUpperCase();
+          res.status(409).json({
+            error:
+              lang === "en"
+                ? `Your billing profile is already bound to ${lockedCurrencyUpper} from a previous subscription attempt. Please select the region using ${lockedCurrencyUpper}.`
+                : lang === "es"
+                ? `Tu cuenta de cobro ya está vinculada a ${lockedCurrencyUpper} por un intento previo. Selecciona la región con ${lockedCurrencyUpper}.`
+                : `Sua conta de cobrança já possui histórico na moeda ${lockedCurrencyUpper}. Selecione a região correspondente a ${lockedCurrencyUpper}.`,
+          });
+          return;
+        }
+
+        const prices = await ensureStripePricesForRegion(stripe, region);
+        const origin = resolveTrustedOrigin(req);
+
+        const eligibleForTrial = currentStatus.eligibleForTrial;
+        const requiresActivation = currentStatus.requiresActivationFee;
+
+        const planFlow = eligibleForTrial
+          ? "trial3d_month1_then_monthly"
+          : requiresActivation
+          ? "activation_month1_then_monthly"
+          : "recurring_monthly";
+        const initialPriceId =
+          eligibleForTrial || requiresActivation
+            ? prices.month1PriceId
+            : prices.monthlyPriceId;
+
+        const zeroDisplay = formatRegionAmount(region, lang, "zero");
+        const month1Display = formatRegionAmount(region, lang, "month1");
+        const monthlyDisplay = formatRegionAmount(region, lang, "monthly");
+
+        const submitMessage = eligibleForTrial
+          ? lang === "en"
+            ? `3 days free today (${zeroDisplay}). At the end of day 3: ${month1Display} (Month 1). Only from Month 2 onward: ${monthlyDisplay}/mo. Cancel anytime.`
+            : lang === "es"
+            ? `3 días gratis hoy (${zeroDisplay}). Al finalizar el 3er día: ${month1Display} (1er mes). Solo desde el 2º mes: ${monthlyDisplay}/mes. Cancela cuando quieras.`
+            : `3 dias grátis hoje (${zeroDisplay}). Ao término do 3º dia: ${month1Display} (1º mês). Somente a partir do 2º mês: ${monthlyDisplay}/mês. Cancele quando quiser.`
+          : requiresActivation
+          ? lang === "en"
+            ? `${month1Display} today for Month 1, and ${monthlyDisplay}/mo only from Month 2 onward. Cancel anytime.`
+            : lang === "es"
+            ? `${month1Display} hoy por el 1er mes, y ${monthlyDisplay}/mes solo desde el 2º mes. Cancela cuando quieras.`
+            : `${month1Display} hoje referente ao 1º mês e ${monthlyDisplay}/mês somente a partir do 2º mês. Cancele quando quiser.`
+          : lang === "en"
+          ? `Monthly subscription ${monthlyDisplay}/mo. Cancel anytime inside the app.`
+          : lang === "es"
+          ? `Suscripción mensual ${monthlyDisplay}/mes. Cancela cuando quieras.`
+          : `Assinatura mensal de ${monthlyDisplay}/mês. Cancele quando quiser pelo aplicativo.`;
+
+        const afterSubmitMessage = eligibleForTrial
+          ? lang === "en"
+            ? `3-day free trial active! ${month1Display} at the end of day 3 (Month 1), then ${monthlyDisplay}/mo from Month 2 onward.`
+            : lang === "es"
+            ? `¡Prueba de 3 días activada! ${month1Display} al finalizar el 3er día (1er mes) y ${monthlyDisplay}/mes desde el 2º mes.`
+            : `Teste grátis de 3 dias ativado! Cobrança de ${month1Display} ao término do 3º dia (1º mês) e ${monthlyDisplay}/mês somente a partir do 2º mês.`
+          : submitMessage;
+
+        const session = await stripe.checkout.sessions.create({
+          mode: "subscription",
+          customer: customer.id,
+          allowed_payment_method_types: ["card"],
+          payment_method_collection: "always",
+          locale: lang === "en" ? "en" : lang === "es" ? "es" : "pt-BR",
+          line_items: [{ price: initialPriceId, quantity: 1 }],
+          subscription_data: {
+            ...(eligibleForTrial ? { trial_period_days: TRIAL_PERIOD_DAYS } : {}),
+            metadata: {
+              firebaseUid: authUser.uid,
+              billingRegion: region,
+              planFlow,
+              scheduleConfigured:
+                planFlow === "recurring_monthly" ? "true" : "false",
+            },
+          },
+          custom_text: {
+            submit: {
+              message: submitMessage,
+            },
+            after_submit: {
+              message: afterSubmitMessage,
+            },
+          },
+          metadata: {
+            firebaseUid: authUser.uid,
+            billingRegion: region,
+            planFlow,
+          },
+          success_url: `${origin}/?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${origin}/?checkout=canceled`,
+        });
+
+        res.json({
+          url: session.url,
+          sessionId: session.id,
+        });
+      } catch (err) {
+        console.error("Erro em /api/billing/create-checkout:", err);
+        res.status(500).json({
+          error:
+            lang === "en"
+              ? "Failed to create Stripe Checkout session. Please verify your Stripe account settings."
+              : lang === "es"
+              ? "Error al crear la sesión de Stripe Checkout. Verifique la configuración de Stripe."
+              : "Não foi possível abrir o checkout da Stripe. Verifique a configuração da conta Stripe.",
+        });
+      }
+    }
+  );
+
+  app.post(
+    "/api/billing/confirm-checkout",
+    requireVerifiedFirebaseUser,
+    async (req: Request, res: Response) => {
+      const body = (req.body || {}) as { sessionId?: string; language?: AppLang };
+      const lang = getLang(body.language);
+      const authUser = res.locals.authUser as { uid: string; email?: string };
+      const sessionId =
+        typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+
+      if (!sessionId || !/^cs_[a-zA-Z0-9_]+$/.test(sessionId)) {
+        res.status(400).json({
+          error:
+            lang === "en"
+              ? "Invalid Stripe checkout session ID."
+              : lang === "es"
+              ? "ID de sesión de Stripe inválido."
+              : "Identificador de sessão da Stripe inválido.",
+        });
+        return;
+      }
+
+      const stripe = getStripeClient();
+      if (!stripe) {
+        res.status(503).json({
+          error: "Stripe is not configured on the server.",
+        });
+        return;
+      }
+
+      try {
+        const checkoutSession = await stripe.checkout.sessions.retrieve(
+          sessionId,
+          { expand: ["subscription"] }
+        );
+
+        const customer = await findStripeCustomerByUid(
+          stripe,
+          authUser.uid,
+          authUser.email
+        );
+        const sessionCustomerId =
+          typeof checkoutSession.customer === "string"
+            ? checkoutSession.customer
+            : checkoutSession.customer?.id;
+
+        const uidMatches =
+          checkoutSession.metadata?.firebaseUid === authUser.uid ||
+          (customer && sessionCustomerId === customer.id);
+
+        if (!uidMatches) {
+          res.status(403).json({
+            error:
+              lang === "en"
+                ? "Checkout session does not belong to the signed-in user."
+                : lang === "es"
+                ? "La sesión de pago no pertenece al usuario autenticado."
+                : "Sessão de pagamento não pertence ao usuário autenticado.",
+          });
+          return;
+        }
+
+        if (
+          checkoutSession.subscription &&
+          typeof checkoutSession.subscription !== "string"
+        ) {
+          await applyBillingScheduleIfNeeded(stripe, checkoutSession.subscription);
+        }
+
+        invalidateUserBillingCache(authUser.uid);
+        const status = await getStripeBillingStatusForUser(stripe, {
+          uid: authUser.uid,
+          email: authUser.email,
+          forceRefresh: true,
+          lang,
+        });
+        res.json(status);
+      } catch (err) {
+        console.error("Erro em /api/billing/confirm-checkout:", err);
+        res.status(500).json({
+          error:
+            lang === "en"
+              ? "Unable to confirm Stripe checkout session."
+              : lang === "es"
+              ? "No fue posible confirmar la sesión de pago de Stripe."
+              : "Não foi possível confirmar o pagamento na Stripe.",
+        });
+      }
+    }
+  );
+
+  app.post(
+    "/api/billing/create-portal",
+    requireVerifiedFirebaseUser,
+    async (req: Request, res: Response) => {
+      const body = (req.body || {}) as { language?: AppLang };
+      const lang = getLang(body.language);
+      const authUser = res.locals.authUser as { uid: string; email?: string };
+
+      const stripe = getStripeClient();
+      if (!stripe) {
+        res.status(503).json({
+          error:
+            lang === "en"
+              ? "Stripe is not configured on the server yet."
+              : lang === "es"
+              ? "Stripe aún no está configurado en el servidor."
+              : "A Stripe ainda não está configurada no servidor.",
+        });
+        return;
+      }
+
+      try {
+        const customer = await findStripeCustomerByUid(
+          stripe,
+          authUser.uid,
+          authUser.email
+        );
+        if (!customer) {
+          res.status(404).json({
+            error:
+              lang === "en"
+                ? "No Stripe subscription found for this account yet."
+                : lang === "es"
+                ? "Aún no se encontró ninguna suscripción en Stripe para esta cuenta."
+                : "Nenhuma assinatura Stripe foi encontrada para esta conta ainda.",
+          });
+          return;
+        }
+
+        const origin = resolveTrustedOrigin(req);
+        const portalSession = await stripe.billingPortal.sessions.create({
+          customer: customer.id,
+          return_url: `${origin}/?portal=return`,
+          locale: lang === "en" ? "en" : lang === "es" ? "es" : "pt-BR",
+        });
+
+        invalidateUserBillingCache(authUser.uid);
+        res.json({ url: portalSession.url });
+      } catch (err) {
+        console.error("Erro em /api/billing/create-portal:", err);
+        const rawMsg = err instanceof Error ? err.message : "";
+        const portalNotConfigured = /default configuration|portal/i.test(rawMsg);
+        res.status(portalNotConfigured ? 503 : 500).json({
+          error: portalNotConfigured
+            ? lang === "en"
+              ? "Activate the Stripe Customer Portal once in your Stripe Dashboard (Settings > Billing > Customer portal)."
+              : lang === "es"
+              ? "Active el Portal de Clientes una vez en su panel de Stripe (Settings > Billing > Customer portal)."
+              : "Ative o Portal do Cliente no seu Painel da Stripe (Configurações > Faturamento > Portal do Cliente) para liberar o autoatendimento."
+            : lang === "en"
+            ? "Unable to open Stripe Customer Portal right now."
+            : lang === "es"
+            ? "No fue posible abrir el Portal de Clientes de Stripe en este momento."
+            : "Não foi possível abrir o Portal de Assinaturas da Stripe neste momento.",
+        });
+      }
+    }
+  );
+
+  // Endpoint de status de acesso e cota diária do usuário autenticado
+  app.get(
+    "/api/account/usage",
+    requireVerifiedFirebaseUser,
+    requireActiveSubscriptionOrTrial,
+    (_req: Request, res: Response) => {
+      const uid = (res.locals.authUser as { uid: string }).uid;
+      const access = res.locals.userAccess as CachedUserAccess;
+      res.json({
+        subscriptionStatus: access.subscriptionStatus,
+        daysRemaining: access.daysRemaining,
+        limits: {
+          analyzeDailyUsed: getDailyUsedCount(uid, "analyze"),
+          analyzeDailyLimit: ANALYZE_DAILY_LIMIT,
+          analyzePerMinuteLimit: ANALYZE_PER_MINUTE_LIMIT,
+          chatDailyUsed: getDailyUsedCount(uid, "chat"),
+          chatDailyLimit: CHAT_DAILY_LIMIT,
+          chatPerMinuteLimit: CHAT_PER_MINUTE_LIMIT,
+          maxImageBytes: MAX_IMAGE_BYTES,
+        },
+      });
+    }
+  );
+
+  // Endpoint 1: Análise Estruturada de Ultrassom (Imagem ou Achado em Texto)
+  app.post(
+    "/api/analyze-exam",
+    requireVerifiedFirebaseUser,
+    requireActiveSubscriptionOrTrial,
+    async (req: Request, res: Response) => {
+      try {
+        if (!req.body || typeof req.body !== "object") {
+          res.status(400).json({ error: "Corpo da requisição inválido." });
+          return;
+        }
+
+        const {
+          patient,
+          exam,
+          inputMode,
+          imageDataUrl,
+          customFindingText,
+          language,
+        } = req.body as {
+          patient?: PatientContextPayload;
+          exam?: ExamContextPayload;
+          inputMode?: "CAMERA_IMAGE" | "TEXT_FINDING";
+          imageDataUrl?: string;
+          customFindingText?: string;
+          language?: AppLang;
+        };
+
+        const lang = getLang(language);
+
+        if (
+          inputMode !== undefined &&
+          inputMode !== "CAMERA_IMAGE" &&
+          inputMode !== "TEXT_FINDING"
+        ) {
+          res.status(400).json({ error: "Modo de entrada inválido." });
+          return;
+        }
+
+        if (
+          customFindingText !== undefined &&
+          (typeof customFindingText !== "string" || customFindingText.length > 10000)
+        ) {
+          res.status(400).json({ error: "Texto de achado excede o limite permitido." });
+          return;
+        }
+
+        if (
+          imageDataUrl !== undefined &&
+          (typeof imageDataUrl !== "string" ||
+            (imageDataUrl.length > 0 && !imageDataUrl.startsWith("data:image/")))
+        ) {
+          res.status(400).json({ error: "Formato de imagem inválido." });
+          return;
+        }
+
+        if (imageDataUrl) {
+          const parsedImg = parseDataUrl(imageDataUrl);
+          if (!parsedImg || estimateBase64Bytes(parsedImg.data) > MAX_IMAGE_BYTES) {
+            res.status(413).json({
+              error:
+                lang === "en"
+                  ? "The uploaded image exceeds the 8 MB limit. Please capture or upload a smaller image."
+                  : lang === "es"
+                  ? "La imagen enviada supera el límite de 8 MB. Envíe una imagen más ligera."
+                  : "A imagem enviada excede o limite de 8 MB. Envie uma imagem menor.",
+            });
+            return;
+          }
+        }
+
+        const uid = (res.locals.authUser as { uid: string }).uid;
+        const quota = checkAndConsumeUserQuota(uid, "analyze", lang);
+        if (!quota.ok) {
+          res.setHeader("Retry-After", String(quota.retryAfterSec));
+          res.status(429).json({ code: "RATE_LIMIT_EXCEEDED", error: quota.message });
+          return;
+        }
+
+        const ai = getAiClient();
       const contextText = buildPatientContextText(patient, exam);
       const findingDescription =
         customFindingText?.trim() ||
@@ -644,35 +2295,87 @@ Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o sche
   });
 
   // Endpoint 2: Chatbot Radiológico Multi-Turno (Gemini)
-  app.post("/api/chat", async (req: Request, res: Response) => {
-    try {
-      const {
-        messages,
-        patient,
-        exam,
-        reportSummary,
-        imageDataUrl,
-        attachImage,
-        modelMode,
-        language,
-      } = req.body as {
-        messages: ChatHistoryTurn[];
-        patient?: PatientContextPayload;
-        exam?: ExamContextPayload;
-        reportSummary?: string;
-        imageDataUrl?: string;
-        attachImage?: boolean;
-        modelMode?: "reasoning" | "fast";
-        language?: AppLang;
-      };
+  app.post(
+    "/api/chat",
+    requireVerifiedFirebaseUser,
+    requireActiveSubscriptionOrTrial,
+    async (req: Request, res: Response) => {
+      try {
+        if (!req.body || typeof req.body !== "object") {
+          res.status(400).json({ error: "Corpo da requisição inválido." });
+          return;
+        }
 
-      if (!Array.isArray(messages) || messages.length === 0) {
-        res.status(400).json({ error: "Envie ao menos uma mensagem." });
-        return;
-      }
+        const {
+          messages,
+          patient,
+          exam,
+          reportSummary,
+          imageDataUrl,
+          attachImage,
+          modelMode,
+          language,
+        } = req.body as {
+          messages: ChatHistoryTurn[];
+          patient?: PatientContextPayload;
+          exam?: ExamContextPayload;
+          reportSummary?: string;
+          imageDataUrl?: string;
+          attachImage?: boolean;
+          modelMode?: "reasoning" | "fast";
+          language?: AppLang;
+        };
 
-      const lang: AppLang = language === "en" || language === "es" ? language : "pt";
-      const ai = getAiClient();
+        const lang = getLang(language);
+
+        if (
+          !Array.isArray(messages) ||
+          messages.length === 0 ||
+          messages.some(
+            (m) =>
+              !m ||
+              (m.role !== "user" && m.role !== "model") ||
+              typeof m.text !== "string" ||
+              m.text.length > 8000
+          )
+        ) {
+          res.status(400).json({ error: "Envie mensagens válidas para o chat." });
+          return;
+        }
+
+        if (
+          imageDataUrl !== undefined &&
+          (typeof imageDataUrl !== "string" ||
+            (imageDataUrl.length > 0 && !imageDataUrl.startsWith("data:image/")))
+        ) {
+          res.status(400).json({ error: "Formato de imagem inválido." });
+          return;
+        }
+
+        if (attachImage && imageDataUrl) {
+          const parsedImg = parseDataUrl(imageDataUrl);
+          if (!parsedImg || estimateBase64Bytes(parsedImg.data) > MAX_IMAGE_BYTES) {
+            res.status(413).json({
+              error:
+                lang === "en"
+                  ? "The attached image exceeds the 8 MB limit. Please use a smaller image."
+                  : lang === "es"
+                  ? "La imagen adjunta supera el límite de 8 MB. Use una imagen más ligera."
+                  : "A imagem anexada excede o limite de 8 MB. Utilize uma imagem menor.",
+            });
+            return;
+          }
+        }
+
+        const uid = (res.locals.authUser as { uid: string }).uid;
+        const quota = checkAndConsumeUserQuota(uid, "chat", lang);
+        if (!quota.ok) {
+          res.setHeader("Retry-After", String(quota.retryAfterSec));
+          res.status(429).json({ code: "RATE_LIMIT_EXCEEDED", error: quota.message });
+          return;
+        }
+
+        const ai = getAiClient();
       const isFast = modelMode === "fast";
       const selectedModel = isFast
         ? FALLBACK_FAST_MODEL

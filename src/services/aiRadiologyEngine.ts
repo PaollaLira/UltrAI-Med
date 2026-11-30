@@ -2,6 +2,7 @@ import { Patient } from '../types/patient';
 import { UltrasoundExam } from '../types/ultrasound';
 import { StandardizedRadiologyReport } from '../types/report';
 import { AppLanguage } from '../i18n/translations';
+import { authService } from './authService';
 
 class AiRadiologyEngine {
   /**
@@ -19,9 +20,23 @@ class AiRadiologyEngine {
     }
   ): Promise<StandardizedRadiologyReport> {
     const lang = options.language || 'pt';
+    const token = await authService.getIdToken();
+    if (!token) {
+      throw new Error(
+        lang === 'en'
+          ? 'Your session has expired. Please sign in again.'
+          : lang === 'es'
+          ? 'Su sesión ha expirado. Inicie sesión nuevamente.'
+          : 'Sua sessão expirou. Faça login novamente.'
+      );
+    }
+
     const response = await fetch('/api/analyze-exam', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify({
         patient,
         exam,
@@ -33,7 +48,7 @@ class AiRadiologyEngine {
     });
 
     const rawBody = await response.text();
-    let data: { report?: StandardizedRadiologyReport; error?: string } = {};
+    let data: { report?: StandardizedRadiologyReport; error?: string; code?: string } = {};
     try {
       data = rawBody ? JSON.parse(rawBody) : {};
     } catch {
@@ -45,10 +60,10 @@ class AiRadiologyEngine {
         data.error ||
           (response.status === 429
             ? lang === 'en'
-              ? 'Daily Free Tier API quota reached. Selecting a billing-enabled API key in Settings > Secrets increases your quota.'
+              ? 'Request limit temporarily reached. Please wait a moment and try again.'
               : lang === 'es'
-              ? 'Se alcanzó la cuota diaria del nivel gratuito de la API. Seleccionar una clave con facturación activa en Settings > Secrets amplía el límite.'
-              : 'Cota diária gratuita da API Gemini atingida. Selecionar uma chave com faturamento ativo em Settings > Secrets amplia o limite de requisições.'
+              ? 'Límite de solicitudes alcanzado temporalmente. Espere un momento e inténtelo de nuevo.'
+              : 'Limite temporário de requisições atingido. Aguarde um momento e tente novamente.'
             : response.status === 503
               ? lang === 'en'
                 ? 'The AI service is temporarily experiencing high demand. Please wait a few seconds and try again.'

@@ -684,9 +684,9 @@ export class PdfReportService {
     doc.text(
       tr(
         lang,
-        'UltrAI Med - Resumo de Plantão e Triagem USG',
-        'UltrAI Med - Shift & Ultrasound Triage Summary',
-        'UltrAI Med - Resumen de Guardia y Triaje USG'
+        'UltrAI Med - Resumo de Plantão e Exames USG',
+        'UltrAI Med - Shift & Ultrasound Exam Summary',
+        'UltrAI Med - Resumen de Guardia y Estudios USG'
       ),
       marginX,
       cursorY

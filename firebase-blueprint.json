@@ -1,0 +1,90 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Physician or medical student account profile and trial/subscription state stored in Firestore. Clinical patient data remains local on the user's device.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication user UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Full display name of the physician or medical student.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email matching the Firebase Auth token email.",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "isStudent": {
+          "type": "boolean",
+          "description": "Whether the account belongs to a medical student."
+        },
+        "crm": {
+          "type": "string",
+          "description": "Medical license number (CRM) for physicians; empty string when isStudent is true.",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": ["trial", "active", "expired"],
+          "description": "Current access tier of the account."
+        },
+        "trialEndsAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-validated expiration timestamp for the 3-day free trial."
+        },
+        "subscriptionPlan": {
+          "type": "string",
+          "enum": ["monthly", "annual"],
+          "description": "System-managed active billing plan."
+        },
+        "subscriptionEndsAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "System-managed expiration timestamp for an active paid subscription."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "email",
+        "isStudent",
+        "crm",
+        "subscriptionStatus",
+        "trialEndsAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private physician or student profile and trial/subscription metadata. Strictly owner-only read/create/update; no listing or deletion."
+    }
+  }
+}

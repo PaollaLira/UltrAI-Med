@@ -16,7 +16,7 @@ import { CameraModal } from './components/camera/CameraModal';
 import { DataManagementModal } from './components/modal/DataManagementModal';
 import { RadiologyChatbot } from './components/chat/RadiologyChatbot';
 import { MeasurementsReferenceView } from './components/measurements/MeasurementsReferenceView';
-import { AuthAndPaywallScreen } from './components/auth/AuthAndPaywallScreen';
+import { AuthAndPaywallScreen, AuthViewMode } from './components/auth/AuthAndPaywallScreen';
 import { authService } from './services/authService';
 import { AuthSession, ExpiredAccountPreview } from './types/auth';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
@@ -35,13 +35,22 @@ export default function App() {
   const [activeReport, setActiveReport] = useState<StandardizedRadiologyReport | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
 
-  // Autenticação e Assinatura (protótipo local com persistência em localStorage, cookie e IndexedDB)
-  const [session, setSession] = useState<AuthSession | null>(() => authService.getSession());
-  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(() => !authService.getSession());
-  const [expiredStartupAccount, setExpiredStartupAccount] = useState<ExpiredAccountPreview | null>(
-    () => authService.getExpiredStartupAccount()
-  );
+  // Autenticação e Assinatura (Firebase Auth + perfil Firestore /users/{uid})
+  const [session, setSession] = useState<AuthSession | null>(null);
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
+  const [expiredStartupAccount, setExpiredStartupAccount] = useState<ExpiredAccountPreview | null>(null);
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
+  const [needsProfileCompletion, setNeedsProfileCompletion] = useState<{
+    email: string;
+    defaultName: string;
+  } | null>(null);
   const [showPaywallUpgrade, setShowPaywallUpgrade] = useState<boolean>(false);
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
+  const pendingStripeReturnRef = useRef<{
+    checkout?: string | null;
+    sessionId?: string | null;
+    portal?: string | null;
+  }>({});
 
   // Navegação e modais
   const [activeTab, setActiveTab] = useState<'diagnostic' | 'measurements' | 'backup'>('diagnostic');
@@ -69,39 +78,100 @@ export default function App() {
   const formTopRef = useRef<HTMLDivElement>(null);
   const reportSectionRef = useRef<HTMLDivElement>(null);
 
-  // Carregamento inicial do Storage e restauração resiliente da sessão
+  // Carregamento inicial do Storage local e assinatura em tempo real do Firebase Auth
   useEffect(() => {
     refreshData();
     document.documentElement.classList.add('dark');
 
-    if (session) {
-      authService.requestDurableStorage();
-      setIsRestoringSession(false);
-      return;
+    if (typeof window !== 'undefined') {
+      const searchParams = new URLSearchParams(window.location.search);
+      const checkout = searchParams.get('checkout');
+      const sessionId = searchParams.get('session_id');
+      const portal = searchParams.get('portal');
+      if (checkout || sessionId || portal) {
+        pendingStripeReturnRef.current = { checkout, sessionId, portal };
+        if (checkout === 'canceled') {
+          setPaymentNotice(
+            lang === 'en'
+              ? 'Checkout was canceled. No charge was made to your card.'
+              : lang === 'es'
+                ? 'El pago fue cancelado. No se realizó ningún cargo a su tarjeta.'
+                : 'Checkout cancelado. Nenhuma cobrança foi feita no seu cartão.'
+          );
+        }
+        window.history.replaceState({}, '', window.location.pathname);
+      }
     }
 
-    let cancelled = false;
-    authService
-      .restoreSessionFromPersistentStorage()
-      .then((restored) => {
-        if (cancelled) return;
-        if (restored) {
-          setSession(restored);
-          setExpiredStartupAccount(null);
-          authService.requestDurableStorage();
-          refreshData();
-        } else {
-          setExpiredStartupAccount(authService.getExpiredStartupAccount());
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
+    const applyAuthState = (
+      authState: Awaited<ReturnType<typeof authService.refreshCurrentUserState>>
+    ) => {
+      if (authState.status === 'authenticated') {
+        setSession(authState.session);
+        setExpiredStartupAccount(null);
+        setPendingVerifyEmail(null);
+        setNeedsProfileCompletion(null);
+        setPaymentNotice(null);
+        refreshData();
+      } else if (authState.status === 'pending_verification') {
+        setSession(null);
+        setExpiredStartupAccount(null);
+        setPendingVerifyEmail(authState.email);
+        setNeedsProfileCompletion(null);
+      } else if (authState.status === 'needs_profile_completion') {
+        setSession(null);
+        setExpiredStartupAccount(null);
+        setPendingVerifyEmail(null);
+        setNeedsProfileCompletion({
+          email: authState.email,
+          defaultName: authState.defaultName,
+        });
+      } else if (authState.status === 'expired') {
+        setSession(null);
+        setExpiredStartupAccount(authState.account);
+        setPendingVerifyEmail(null);
+        setNeedsProfileCompletion(null);
+      } else {
+        setSession(null);
+        setExpiredStartupAccount(null);
+        setPendingVerifyEmail(null);
+        setNeedsProfileCompletion(null);
+      }
+    };
+
+    const unsubscribe = authService.subscribeAuthState(
+      lang,
+      async (authState) => {
+        const pendingReturn = pendingStripeReturnRef.current;
+        if (
+          (authState.status === 'authenticated' || authState.status === 'expired') &&
+          (pendingReturn.checkout === 'success' || pendingReturn.portal === 'return')
+        ) {
+          pendingStripeReturnRef.current = {};
+          try {
+            if (pendingReturn.checkout === 'success' && pendingReturn.sessionId) {
+              await authService.confirmStripeCheckout(pendingReturn.sessionId, lang);
+            }
+            const refreshedState = await authService.refreshCurrentUserState(lang, true);
+            applyAuthState(refreshedState);
+          } catch {
+            applyAuthState(authState);
+          }
           setIsRestoringSession(false);
+          return;
         }
-      });
+
+        applyAuthState(authState);
+        setIsRestoringSession(false);
+      },
+      (err) => {
+        console.error('Erro na restauração de sessão Firebase:', err);
+        setIsRestoringSession(false);
+      }
+    );
 
     return () => {
-      cancelled = true;
+      unsubscribe();
     };
   }, []);
 
@@ -584,10 +654,13 @@ export default function App() {
   const activeExam = exams.find((e) => e.id === activeExamId) || exams[0];
 
   const handleLogout = () => {
-    authService.logout();
+    void authService.logout();
     setSession(null);
     setExpiredStartupAccount(null);
+    setPendingVerifyEmail(null);
+    setNeedsProfileCompletion(null);
     setShowPaywallUpgrade(false);
+    setPaymentNotice(null);
     setIsChatOpen(false);
     setActiveTab('diagnostic');
   };
@@ -601,19 +674,35 @@ export default function App() {
   }
 
   if (!session || showPaywallUpgrade) {
+    const authInitialMode: AuthViewMode =
+      showPaywallUpgrade || expiredStartupAccount
+        ? 'payment'
+        : pendingVerifyEmail
+          ? 'verify_email'
+          : needsProfileCompletion
+            ? 'complete_profile'
+            : 'login';
+
     return (
       <>
         <AuthAndPaywallScreen
           isDarkMode={isDarkMode}
           onToggleDarkMode={handleToggleDarkMode}
-          initialMode={showPaywallUpgrade || expiredStartupAccount ? 'payment' : 'login'}
+          initialMode={authInitialMode}
           existingSession={session}
           initialExpiredAccount={expiredStartupAccount}
+          initialVerifyEmail={pendingVerifyEmail}
+          initialDefaultName={needsProfileCompletion?.defaultName}
+          initialPaymentNotice={paymentNotice}
+          onLogout={handleLogout}
           onCancelUpgrade={() => setShowPaywallUpgrade(false)}
           onAuthenticated={(nextSession) => {
             const wasLoggedOut = !session;
             setSession(nextSession);
             setExpiredStartupAccount(null);
+            setPendingVerifyEmail(null);
+            setNeedsProfileCompletion(null);
+            setPaymentNotice(null);
             setShowPaywallUpgrade(false);
             if (wasLoggedOut) {
               refreshData();

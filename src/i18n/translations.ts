@@ -473,7 +473,7 @@ export const TRANSLATIONS = {
       errNoImage: 'No captured or uploaded image on the active exam to save as JPEG.',
       okJpeg: 'Ultrasound image saved as JPEG (.jpg) for',
       errJpegConvert: 'Could not convert the current image to JPEG.',
-      okShift: 'Full shift triage summary exported as PDF.',
+      okShift: 'Full shift exam summary exported as PDF.',
       okReset: 'Default clinical demo cases restored on device.',
     },
     pwa: {

@@ -1,0 +1,136 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.uid == userId;
+    }
+
+    // Standalone validation blueprint used on both create and update
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'name',
+          'email',
+          'isStudent',
+          'crm',
+          'subscriptionStatus',
+          'trialEndsAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'name',
+          'email',
+          'isStudent',
+          'crm',
+          'subscriptionStatus',
+          'trialEndsAt',
+          'subscriptionPlan',
+          'subscriptionEndsAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 2
+        && data.name.size() <= 120
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 160
+        && data.email == request.auth.token.email
+        && data.isStudent is bool
+        && data.crm is string
+        && (
+          (data.isStudent == true && data.crm.size() == 0)
+          || (data.isStudent == false && data.crm.size() >= 3 && data.crm.size() <= 40)
+        )
+        && data.subscriptionStatus in ['trial', 'active', 'expired']
+        && data.trialEndsAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('subscriptionPlan' in data) || data.subscriptionPlan in ['monthly', 'annual'])
+        && (!('subscriptionEndsAt' in data) || data.subscriptionEndsAt is timestamp);
+    }
+
+    // Users collection: Private account & trial/subscription state (PII isolated to owner)
+    match /users/{userId} {
+      // Only the verified owner can read their own profile; never allow listing or deleting user accounts
+      allow get: if isValidId(userId) && isVerifiedOwner(userId);
+      allow list: if false;
+      allow delete: if false;
+
+      // Client can create only their own initial 3-day trial profile (cannot self-activate or add system fields)
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming())
+        && !('subscriptionPlan' in incoming())
+        && !('subscriptionEndsAt' in incoming())
+        && incoming().subscriptionStatus == 'trial'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().trialEndsAt >= request.time + duration.value(2, 'd')
+        && incoming().trialEndsAt <= request.time + duration.value(3, 'd') + duration.value(2, 'h');
+
+      // Action-based update pattern: immutable identity/trial fields; client cannot escalate subscriptionStatus to 'active'
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().isStudent == existing().isStudent
+        && incoming().crm == existing().crm
+        && incoming().createdAt == existing().createdAt
+        && incoming().trialEndsAt == existing().trialEndsAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update display name without changing subscription state
+          (
+            incoming().subscriptionStatus == existing().subscriptionStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+          )
+          ||
+          // Action 2: Mark an expired trial or expired subscription as 'expired' once time has elapsed
+          (
+            incoming().subscriptionStatus == 'expired'
+            && existing().subscriptionStatus in ['trial', 'active']
+            && (
+              (existing().subscriptionStatus == 'trial' && request.time >= existing().trialEndsAt)
+              || (
+                existing().subscriptionStatus == 'active'
+                && 'subscriptionEndsAt' in existing()
+                && request.time >= existing().subscriptionEndsAt
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionStatus', 'updatedAt'])
+          )
+        );
+    }
+  }
+}

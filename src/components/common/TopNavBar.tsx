@@ -1,6 +1,6 @@
 import React from 'react';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { Sun, Moon, Database, Plus, Ruler, Globe, LogOut, Sparkles } from 'lucide-react';
+import { Sun, Moon, Database, Plus, Ruler, Globe, LogOut, Sparkles, CreditCard } from 'lucide-react';
 import { AuthSession } from '../../types/auth';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -89,29 +89,56 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
           </button>
         </nav>
 
-        {/* Zone 3: PWA Install, Trial Badge, Language Switcher, Theme, Primary Action & Logout */}
+        {/* Zone 3: PWA Install, Subscription/Trial Management, Language Switcher, Theme, Primary Action & Logout */}
         <div className="order-2 md:order-3 flex items-center gap-1 sm:gap-2 shrink-0">
           <PWAInstallButton />
-          {session?.subscriptionStatus === 'trial' && onOpenSubscription && (
+          {session && onOpenSubscription && (
             <button
               onClick={onOpenSubscription}
-              className="px-2 py-1.5 min-h-[36px] sm:min-h-0 rounded-md text-[11px] font-semibold bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 transition-colors flex items-center gap-1 whitespace-nowrap shrink-0"
+              className={`px-2 py-1.5 min-h-[36px] sm:min-h-0 rounded-md text-[11px] font-semibold border transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                session.subscriptionStatus === 'trial'
+                  ? 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800/60'
+                  : session.cancelAtPeriodEnd
+                    ? 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-amber-700 dark:text-amber-300 border-slate-200 dark:border-slate-700'
+                    : 'bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/60 dark:hover:bg-teal-900/60 text-teal-800 dark:text-cyan-300 border-teal-200 dark:border-teal-800/60'
+              }`}
               title={
                 lang === 'en'
-                  ? 'Free trial active — click to subscribe'
+                  ? 'Manage or cancel subscription'
                   : lang === 'es'
-                    ? 'Prueba gratuita activa — clic para suscribirse'
-                    : 'Período grátis ativo — clique para assinar'
+                    ? 'Gestionar o cancelar suscripción'
+                    : 'Gerenciar ou cancelar assinatura'
               }
             >
-              <Sparkles className="w-3 h-3" />
-              <span>
-                {session.daysRemaining}d
-                <span className="hidden sm:inline">
-                  {' '}
-                  {lang === 'en' ? 'trial' : lang === 'es' ? 'gratis' : 'grátis'}
-                </span>
-              </span>
+              {session.subscriptionStatus === 'trial' ? (
+                <>
+                  <Sparkles className="w-3 h-3" />
+                  <span>
+                    {session.daysRemaining}d
+                    <span className="hidden sm:inline">
+                      {' '}
+                      {lang === 'en' ? 'trial' : lang === 'es' ? 'gratis' : 'grátis'}
+                    </span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <CreditCard className="w-3 h-3" />
+                  <span className="hidden sm:inline">
+                    {session.cancelAtPeriodEnd
+                      ? lang === 'en'
+                        ? 'Canceling'
+                        : lang === 'es'
+                          ? 'Cancelando'
+                          : 'Cancelando'
+                      : lang === 'en'
+                        ? 'Subscription'
+                        : lang === 'es'
+                          ? 'Suscripción'
+                          : 'Assinatura'}
+                  </span>
+                </>
+              )}
             </button>
           )}
 

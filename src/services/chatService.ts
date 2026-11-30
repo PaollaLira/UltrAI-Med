@@ -3,6 +3,7 @@ import { Patient } from '../types/patient';
 import { UltrasoundExam } from '../types/ultrasound';
 import { StandardizedRadiologyReport } from '../types/report';
 import { AppLanguage } from '../i18n/translations';
+import { authService } from './authService';
 
 export class ChatService {
   public static async sendMessage(params: {
@@ -16,6 +17,17 @@ export class ChatService {
     language?: AppLanguage;
   }): Promise<{ reply: string }> {
     const lang = params.language || 'pt';
+    const token = await authService.getIdToken();
+    if (!token) {
+      throw new Error(
+        lang === 'en'
+          ? 'Your session has expired. Please sign in again.'
+          : lang === 'es'
+          ? 'Su sesión ha expirado. Inicie sesión nuevamente.'
+          : 'Sua sessão expirou. Faça login novamente.'
+      );
+    }
+
     const reportSummary = params.report
       ? `Diagnóstico Principal: ${params.report.diagnosticImpression.primaryDiagnosis}${
           params.report.diagnosticImpression.classificationScore
@@ -26,7 +38,10 @@ export class ChatService {
 
     const response = await fetch('/api/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify({
         messages: params.messages.map((m) => ({
           role: m.role,
@@ -53,17 +68,23 @@ export class ChatService {
     if (!response.ok || !data.reply) {
       throw new Error(
         data.error ||
-          (response.status === 503
+          (response.status === 429
             ? lang === 'en'
-              ? 'The AI service is temporarily experiencing high demand. Please wait a few seconds and try again.'
+              ? 'Request limit temporarily reached. Please wait a moment and try again.'
               : lang === 'es'
-              ? 'El servicio de IA tiene alta demanda temporalmente. Espere unos segundos e inténtelo de nuevo.'
-              : 'O serviço de IA está temporariamente com alta demanda. Aguarde alguns segundos e tente novamente.'
-            : lang === 'en'
-              ? 'Failed to communicate with UltrAI Med assistant.'
-              : lang === 'es'
-              ? 'Error al comunicarse con el asistente UltrAI Med.'
-              : 'Falha ao consultar o assistente UltrAI Med.')
+              ? 'Límite de solicitudes alcanzado temporalmente. Espere un momento e inténtelo de nuevo.'
+              : 'Limite temporário de requisições atingido. Aguarde um momento e tente novamente.'
+            : response.status === 503
+              ? lang === 'en'
+                ? 'The AI service is temporarily experiencing high demand. Please wait a few seconds and try again.'
+                : lang === 'es'
+                ? 'El servicio de IA tiene alta demanda temporalmente. Espere unos segundos e inténtelo de nuevo.'
+                : 'O serviço de IA está temporariamente com alta demanda. Aguarde alguns segundos e tente novamente.'
+              : lang === 'en'
+                ? 'Failed to communicate with UltrAI Med assistant.'
+                : lang === 'es'
+                ? 'Error al comunicarse con el asistente UltrAI Med.'
+                : 'Falha ao consultar o assistente UltrAI Med.')
       );
     }
 

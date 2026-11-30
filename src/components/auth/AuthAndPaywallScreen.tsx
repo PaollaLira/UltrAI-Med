@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Lock,
   Mail,
@@ -8,7 +8,6 @@ import {
   EyeOff,
   AlertTriangle,
   CreditCard,
-  QrCode,
   CheckCircle2,
   ArrowRight,
   ArrowLeft,
@@ -18,25 +17,43 @@ import {
   Globe,
   ShieldCheck,
   GraduationCap,
+  RefreshCw,
+  LogOut,
+  Loader2,
+  ExternalLink,
+  CalendarClock,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { authService } from '../../services/authService';
+import {
+  authService,
+  detectDefaultBillingRegion,
+  getRegionPricingDisplay,
+} from '../../services/authService';
 import {
   AuthSession,
+  BillingStatusSnapshot,
   ExpiredAccountPreview,
-  SubscriptionPlan,
 } from '../../types/auth';
 import { PWAInstallButton } from '../common/PWAInstallButton';
 
-type AuthViewMode = 'login' | 'register' | 'payment';
+export type AuthViewMode =
+  | 'login'
+  | 'register'
+  | 'verify_email'
+  | 'complete_profile'
+  | 'payment';
 
 interface AuthAndPaywallScreenProps {
   isDarkMode: boolean;
   onToggleDarkMode: () => void;
   onAuthenticated: (session: AuthSession) => void;
+  onLogout?: () => void;
   initialMode?: AuthViewMode;
   existingSession?: AuthSession | null;
   initialExpiredAccount?: ExpiredAccountPreview | null;
+  initialVerifyEmail?: string | null;
+  initialDefaultName?: string;
+  initialPaymentNotice?: string | null;
   onCancelUpgrade?: () => void;
 }
 
@@ -44,9 +61,13 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
   isDarkMode,
   onToggleDarkMode,
   onAuthenticated,
+  onLogout,
   initialMode = 'login',
   existingSession,
   initialExpiredAccount = null,
+  initialVerifyEmail = null,
+  initialDefaultName = '',
+  initialPaymentNotice = null,
   onCancelUpgrade,
 }) => {
   const { lang, toggleLang, t } = useLanguage();
@@ -55,24 +76,61 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
 
   const [viewMode, setViewMode] = useState<AuthViewMode>(initialMode);
 
+  useEffect(() => {
+    setViewMode(initialMode);
+  }, [initialMode]);
+
   // Login state
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   const [expiredAccount, setExpiredAccount] = useState<ExpiredAccountPreview | null>(
     existingSession
       ? {
           id: existingSession.accountId,
           name: existingSession.name,
           crm: existingSession.crm,
+          isStudent: existingSession.isStudent,
           email: existingSession.email,
         }
       : initialExpiredAccount
   );
 
-  // Register state
-  const [regName, setRegName] = useState('');
+  useEffect(() => {
+    if (existingSession) {
+      setExpiredAccount({
+        id: existingSession.accountId,
+        name: existingSession.name,
+        crm: existingSession.crm,
+        isStudent: existingSession.isStudent,
+        email: existingSession.email,
+      });
+    } else if (initialExpiredAccount) {
+      setExpiredAccount(initialExpiredAccount);
+    }
+  }, [existingSession, initialExpiredAccount]);
+
+  // Verification state
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string>(
+    initialVerifyEmail || ''
+  );
+  const [verifyFeedback, setVerifyFeedback] = useState<{
+    type: 'info' | 'error';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (initialVerifyEmail) {
+      setPendingVerifyEmail(initialVerifyEmail);
+    }
+  }, [initialVerifyEmail]);
+
+  // Register / Profile Completion state
+  const [regName, setRegName] = useState(initialDefaultName);
   const [regIsStudent, setRegIsStudent] = useState(false);
   const [regCrm, setRegCrm] = useState('');
   const [regEmail, setRegEmail] = useState('');
@@ -80,76 +138,391 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [regError, setRegError] = useState<string | null>(null);
 
-  // Payment state
-  const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlan>('monthly');
-  const [paymentMethod, setPaymentMethod] = useState<'card' | 'pix'>('card');
+  useEffect(() => {
+    if (initialDefaultName && !regName) {
+      setRegName(initialDefaultName);
+    }
+  }, [initialDefaultName]);
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  // Stripe Checkout & Customer Portal state
+  const [billingStatus, setBillingStatus] = useState<BillingStatusSnapshot | null>(
+    initialExpiredAccount?.billingStatus ?? null
+  );
+  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  const [pendingCheckoutSessionId, setPendingCheckoutSessionId] = useState<string | null>(null);
+  const [portalUrl, setPortalUrl] = useState<string | null>(null);
+  const [isBillingActionLoading, setIsBillingActionLoading] = useState(false);
+  const [paymentFeedback, setPaymentFeedback] = useState<{
+    type: 'info' | 'error' | 'success';
+    text: string;
+  } | null>(
+    initialPaymentNotice ? { type: 'info', text: initialPaymentNotice } : null
+  );
+
+  // Automatic region & currency selection (respects existing Stripe region if already bound)
+  const effectiveRegion =
+    existingSession?.region ?? billingStatus?.region ?? detectDefaultBillingRegion(lang);
+
+  useEffect(() => {
+    if (initialExpiredAccount?.billingStatus) {
+      setBillingStatus(initialExpiredAccount.billingStatus);
+    }
+  }, [initialExpiredAccount]);
+
+  useEffect(() => {
+    if (initialPaymentNotice) {
+      setPaymentFeedback({ type: 'info', text: initialPaymentNotice });
+    }
+  }, [initialPaymentNotice]);
+
+  useEffect(() => {
+    if (viewMode === 'payment' && !existingSession && !billingStatus) {
+      void authService
+        .fetchBillingStatus(lang, false)
+        .then((snap) => setBillingStatus(snap))
+        .catch(() => undefined);
+    }
+  }, [viewMode, existingSession, billingStatus, lang]);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
+    setLoginNotice(null);
     setExpiredAccount(null);
+    setIsSubmitting(true);
 
-    const res = authService.login(loginEmail, loginPassword, lang);
-    if (res.ok) {
-      onAuthenticated(res.session);
-      return;
-    }
+    try {
+      const res = await authService.login(loginEmail, loginPassword, lang);
+      if (res.ok) {
+        onAuthenticated(res.session);
+        return;
+      }
 
-    setLoginError(res.message);
-    if (res.reason === 'SUBSCRIPTION_EXPIRED') {
-      setExpiredAccount(res.account);
+      if (res.reason === 'EMAIL_NOT_VERIFIED') {
+        setPendingVerifyEmail(res.email);
+        setVerifyFeedback({ type: 'info', text: res.message });
+        setViewMode('verify_email');
+        return;
+      }
+
+      if (res.reason === 'NEEDS_PROFILE_COMPLETION') {
+        if (res.defaultName) setRegName(res.defaultName);
+        setRegError(null);
+        setViewMode('complete_profile');
+        return;
+      }
+
+      if (res.reason === 'SUBSCRIPTION_EXPIRED') {
+        setExpiredAccount(res.account);
+        if (res.account.billingStatus) {
+          setBillingStatus(res.account.billingStatus);
+        }
+        setPaymentFeedback({ type: 'info', text: res.message });
+        setViewMode('payment');
+        return;
+      }
+
+      setLoginError(res.message);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleRegisterSubmit = (e: React.FormEvent) => {
+  const handlePasswordReset = async () => {
+    setLoginError(null);
+    setLoginNotice(null);
+    setIsSubmitting(true);
+    try {
+      const res = await authService.sendPasswordReset(loginEmail, lang);
+      if (res.ok) {
+        setLoginNotice(res.message);
+      } else {
+        setLoginError(res.message);
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const normalizeCrmSuffix = (raw: string) =>
+    raw.replace(/^\s*crm\s*[\/\-:\s]*/i, '').toUpperCase().slice(0, 36);
+
+  const formatFullCrm = (suffix: string) => {
+    const clean = normalizeCrmSuffix(suffix).trim();
+    return clean ? `CRM/${clean}` : '';
+  };
+
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError(null);
+    setIsSubmitting(true);
 
-    const res = authService.register(
-      {
-        name: regName,
-        crm: regIsStudent ? '' : regCrm,
-        isStudent: regIsStudent,
-        email: regEmail,
-        password: regPassword,
-      },
-      lang
-    );
+    try {
+      const res = await authService.register(
+        {
+          name: regName,
+          crm: regIsStudent ? '' : formatFullCrm(regCrm),
+          isStudent: regIsStudent,
+          email: regEmail,
+          password: regPassword,
+        },
+        lang
+      );
 
-    if (!res.ok) {
+      if (!res.ok) {
+        setRegError(res.message);
+        return;
+      }
+
+      setPendingVerifyEmail(res.email);
+      setVerifyFeedback({ type: 'info', text: res.message });
+      setViewMode('verify_email');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCheckEmailVerified = async () => {
+    setVerifyFeedback(null);
+    setIsSubmitting(true);
+    try {
+      const res = await authService.checkEmailVerifiedAndLoadSession(lang);
+      if (res.ok) {
+        onAuthenticated(res.session);
+        return;
+      }
+
+      if (res.reason === 'NEEDS_PROFILE_COMPLETION') {
+        if (res.defaultName) setRegName(res.defaultName);
+        setRegError(null);
+        setViewMode('complete_profile');
+        return;
+      }
+
+      if (res.reason === 'SUBSCRIPTION_EXPIRED') {
+        setExpiredAccount(res.account);
+        if (res.account.billingStatus) {
+          setBillingStatus(res.account.billingStatus);
+        }
+        setPaymentFeedback({ type: 'info', text: res.message });
+        setViewMode('payment');
+        return;
+      }
+
+      setVerifyFeedback({ type: 'error', text: res.message });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setVerifyFeedback(null);
+    setIsSubmitting(true);
+    try {
+      const res = await authService.resendVerificationEmail(lang);
+      setVerifyFeedback({
+        type: res.ok ? 'info' : 'error',
+        text: res.message,
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCompleteProfileSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegError(null);
+    setIsSubmitting(true);
+    try {
+      const res = await authService.completeProfile(
+        {
+          name: regName,
+          crm: regIsStudent ? '' : formatFullCrm(regCrm),
+          isStudent: regIsStudent,
+        },
+        lang
+      );
+
+      if (res.ok) {
+        onAuthenticated(res.session);
+        return;
+      }
+
+      if (res.reason === 'SUBSCRIPTION_EXPIRED') {
+        setExpiredAccount(res.account);
+        if (res.account.billingStatus) {
+          setBillingStatus(res.account.billingStatus);
+        }
+        setPaymentFeedback({ type: 'info', text: res.message });
+        setViewMode('payment');
+        return;
+      }
+
       setRegError(res.message);
-      return;
-    }
-
-    onAuthenticated(res.session);
-  };
-
-  const handleConfirmSimulatedPayment = () => {
-    const targetId = expiredAccount?.id || existingSession?.accountId;
-    if (!targetId) {
-      setViewMode('login');
-      return;
-    }
-    const updatedSession = authService.activateSubscription(targetId, selectedPlan);
-    if (updatedSession) {
-      onAuthenticated(updatedSession);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleFillTestAccount = (type: 'trial' | 'student' | 'expired') => {
+  const isRunningInIframe = (): boolean => {
+    try {
+      return typeof window !== 'undefined' && window.self !== window.top;
+    } catch {
+      return true;
+    }
+  };
+
+  const handleStartStripeCheckout = async () => {
+    setPaymentFeedback(null);
+    setCheckoutUrl(null);
+    setIsBillingActionLoading(true);
+    try {
+      const res = await authService.createStripeCheckout(
+        lang,
+        expiredAccount?.name || existingSession?.name,
+        effectiveRegion
+      );
+      if (!res.ok) {
+        setPaymentFeedback({ type: 'error', text: res.message });
+        return;
+      }
+
+      if (res.alreadyActive) {
+        const refreshed = await authService.refreshCurrentUserState(lang, true);
+        if (refreshed.status === 'authenticated') {
+          onAuthenticated(refreshed.session);
+          return;
+        }
+      }
+
+      if (res.url) {
+        if (res.sessionId) {
+          setPendingCheckoutSessionId(res.sessionId);
+          try {
+            sessionStorage.setItem('ultrai_pending_checkout_session', res.sessionId);
+          } catch {
+            // ignore storage errors
+          }
+        }
+
+        if (isRunningInIframe()) {
+          setCheckoutUrl(res.url);
+          setPaymentFeedback({
+            type: 'info',
+            text: tr(
+              'Como você está na janela de pré-visualização, abra o checkout seguro em uma nova aba abaixo e depois clique em "Já concluí na Stripe".',
+              'Because you are inside an embedded preview, open the secure Stripe Checkout in a new tab below and then click "I completed checkout".',
+              'Como estás en una vista previa integrada, abre Stripe Checkout en una nueva pestaña abajo y luego pulsa "Ya completé en Stripe".'
+            ),
+          });
+        } else {
+          window.location.assign(res.url);
+        }
+      }
+    } finally {
+      setIsBillingActionLoading(false);
+    }
+  };
+
+  const handleConfirmOrRefreshBilling = async () => {
+    setPaymentFeedback(null);
+    setIsBillingActionLoading(true);
+    try {
+      const storedSessionId =
+        pendingCheckoutSessionId ||
+        (() => {
+          try {
+            return sessionStorage.getItem('ultrai_pending_checkout_session');
+          } catch {
+            return null;
+          }
+        })();
+
+      if (storedSessionId) {
+        const confirmRes = await authService.confirmStripeCheckout(storedSessionId, lang);
+        if (confirmRes.ok && confirmRes.status.hasAccess) {
+          try {
+            sessionStorage.removeItem('ultrai_pending_checkout_session');
+          } catch {
+            // ignore
+          }
+          setPendingCheckoutSessionId(null);
+          setCheckoutUrl(null);
+        }
+      }
+
+      const refreshed = await authService.refreshCurrentUserState(lang, true);
+      if (refreshed.status === 'authenticated') {
+        setPortalUrl(null);
+        setCheckoutUrl(null);
+        onAuthenticated(refreshed.session);
+        return;
+      }
+
+      if (refreshed.status === 'expired') {
+        setExpiredAccount(refreshed.account);
+        if (refreshed.account.billingStatus) {
+          setBillingStatus(refreshed.account.billingStatus);
+        }
+        setPaymentFeedback({
+          type: 'info',
+          text: tr(
+            'Ainda não identificamos a confirmação do cartão na Stripe. Conclua o preenchimento na aba da Stripe e clique novamente.',
+            'Card confirmation has not finished on Stripe yet. Complete checkout in the Stripe tab and check again.',
+            'Aún no detectamos la confirmación de la tarjeta en Stripe. Complete el pago en la pestaña de Stripe e intente de nuevo.'
+          ),
+        });
+        return;
+      }
+    } finally {
+      setIsBillingActionLoading(false);
+    }
+  };
+
+  const handleOpenStripePortal = async () => {
+    setPaymentFeedback(null);
+    setPortalUrl(null);
+    setIsBillingActionLoading(true);
+    try {
+      const res = await authService.createStripePortal(lang);
+      if (!res.ok) {
+        setPaymentFeedback({ type: 'error', text: res.message });
+        return;
+      }
+
+      if (isRunningInIframe()) {
+        setPortalUrl(res.url);
+        setPaymentFeedback({
+          type: 'info',
+          text: tr(
+            'Abra o Portal Seguro da Stripe na nova aba abaixo para gerenciar seu cartão ou cancelar a assinatura, e depois clique em "Atualizar status".',
+            'Open the Stripe Customer Portal in a new tab below to update your card or cancel, then click "Refresh status".',
+            'Abre el Portal de Clientes de Stripe en una nueva pestaña abajo para gestionar tu tarjeta o cancelar, y luego pulsa "Actualizar estado".'
+          ),
+        });
+      } else {
+        window.location.assign(res.url);
+      }
+    } finally {
+      setIsBillingActionLoading(false);
+    }
+  };
+
+  const handleSwitchAccount = async () => {
     setLoginError(null);
+    setLoginNotice(null);
+    setRegError(null);
+    setVerifyFeedback(null);
+    setPaymentFeedback(null);
+    setCheckoutUrl(null);
+    setPortalUrl(null);
+    setBillingStatus(null);
     setExpiredAccount(null);
-    setViewMode('login');
-    if (type === 'trial') {
-      setLoginEmail('dra.demo@ultraimed.com');
-      setLoginPassword('123456');
-    } else if (type === 'student') {
-      setLoginEmail('academico.demo@ultraimed.com');
-      setLoginPassword('123456');
-    } else {
-      setLoginEmail('expirado@ultraimed.com');
-      setLoginPassword('123456');
+    await authService.logout();
+    if (onLogout) {
+      onLogout();
     }
+    setViewMode('login');
   };
 
   return (
@@ -215,34 +588,48 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                       'Activate UltrAI Med Subscription',
                       'Suscripción UltrAI Med'
                     )
-                  : viewMode === 'register'
+                  : viewMode === 'verify_email'
                     ? tr(
-                        'Criar Conta',
-                        'Create Account',
-                        'Crear Cuenta'
+                        'Confirme seu E-mail',
+                        'Verify Your Email',
+                        'Confirme su Correo'
                       )
-                    : tr(
-                        'Acessar o UltrAI Med',
-                        'Sign in to UltrAI Med',
-                        'Acceder a UltrAI Med'
-                      )}
+                    : viewMode === 'complete_profile'
+                      ? tr(
+                          'Complete seu Perfil',
+                          'Complete Your Profile',
+                          'Complete su Perfil'
+                        )
+                      : viewMode === 'register'
+                        ? tr('Criar Conta', 'Create Account', 'Crear Cuenta')
+                        : tr(
+                            'Acessar o UltrAI Med',
+                            'Sign in to UltrAI Med',
+                            'Acceder a UltrAI Med'
+                          )}
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {viewMode === 'payment'
                   ? tr(
-                      'Acesso completo a laudos com IA, tabela de medidas e copiloto clínico.',
-                      'Monthly access to AI reporting, reference measurements, and clinical copilot.',
-                      'Acceso completo a informes con IA, tabla de medidas y copiloto clínico.'
+                      'Acesso completo a laudos com IA, medidas, calculadoras e copiloto clínico.',
+                      'Full access to AI reporting, measurements, calculators, and clinical copilot.',
+                      'Acceso completo a informes con IA, medidas, calculadoras y copiloto clínico.'
                     )
-                  : tr(
-                      'Teste completo por 3 dias grátis para médicos e acadêmicos de medicina.',
-                      '3-day free trial included for physicians and medical students.',
-                      'Prueba completa de 3 días gratis para médicos y estudiantes de medicina.'
-                    )}
+                  : viewMode === 'verify_email'
+                    ? tr(
+                        'Etapa de segurança para liberar seus 3 dias grátis e proteger seu acesso.',
+                        'Security step to unlock your 3-day free trial and protect your account.',
+                        'Paso de seguridad para activar sus 3 días gratis y proteger su cuenta.'
+                      )
+                    : tr(
+                        'Teste completo por 3 dias grátis para médicos e acadêmicos de medicina.',
+                        '3-day free trial included for physicians and medical students.',
+                        'Prueba completa de 3 días gratis para médicos y estudiantes de medicina.'
+                      )}
               </p>
 
-              {/* Mode switcher between Login & Register (hidden in payment view) */}
-              {viewMode !== 'payment' && (
+              {/* Mode switcher between Login & Register */}
+              {(viewMode === 'login' || viewMode === 'register') && (
                 <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl mt-3">
                   <button
                     type="button"
@@ -263,6 +650,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                     onClick={() => {
                       setViewMode('register');
                       setLoginError(null);
+                      setLoginNotice(null);
                       setExpiredAccount(null);
                     }}
                     className={`py-2 text-xs font-semibold rounded-lg transition-colors ${
@@ -282,7 +670,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
               <form onSubmit={handleLoginSubmit} className="p-6 space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {tr('E-mail profissional', 'Email', 'Correo profesional')}
+                    {tr('E-mail', 'Email', 'Correo electrónico')}
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -298,9 +686,19 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {tr('Senha', 'Password', 'Contraseña')}
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      {tr('Senha', 'Password', 'Contraseña')}
+                    </label>
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={handlePasswordReset}
+                      className="text-[11px] font-semibold text-teal-700 hover:text-teal-600 dark:text-cyan-400 dark:hover:text-cyan-300 disabled:opacity-50"
+                    >
+                      {tr('Esqueci minha senha', 'Forgot password?', '¿Olvidaste tu contraseña?')}
+                    </button>
+                  </div>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
@@ -330,7 +728,15 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Error on login — if subscription expired, shows direct redirect CTA to payment */}
+                {loginNotice && (
+                  <div
+                    role="status"
+                    className="p-3 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 text-xs text-teal-800 dark:text-cyan-200"
+                  >
+                    {loginNotice}
+                  </div>
+                )}
+
                 {loginError && (
                   <div
                     role="alert"
@@ -369,9 +775,9 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                         <CreditCard className="w-3.5 h-3.5 text-cyan-300" />
                         <span>
                           {tr(
-                            'Ir para Pagamento e Liberar Acesso',
-                            'Go to Payment & Reactivate Access',
-                            'Ir a Pago y Reactivar Acceso'
+                            'Ver Planos de Assinatura',
+                            'View Subscription Plans',
+                            'Ver Planes de Suscripción'
                           )}
                         </span>
                         <ArrowRight className="w-3.5 h-3.5" />
@@ -382,51 +788,20 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full py-3 px-4 rounded-xl bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md transition-colors"
+                  disabled={isSubmitting}
+                  className="w-full py-3 px-4 rounded-xl bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md transition-colors disabled:opacity-60"
                 >
-                  <span>
-                    {tr('Entrar no UltrAI Med', 'Sign In', 'Entrar en UltrAI Med')}
-                  </span>
-                  <ArrowRight className="w-4 h-4" />
+                  {isSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <>
+                      <span>
+                        {tr('Entrar no UltrAI Med', 'Sign In', 'Entrar en UltrAI Med')}
+                      </span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
                 </button>
-
-                {/* Quick Test Helpers (Prototype without Backend) */}
-                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                  <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 text-center">
-                    {tr(
-                      'Atalhos de teste (protótipo sem backend):',
-                      'Quick test accounts (local prototype):',
-                      'Accesos rápidos de prueba (prototipo local):'
-                    )}
-                  </p>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleFillTestAccount('trial')}
-                      className="px-2 py-2 rounded-lg text-[11px] font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
-                    >
-                      {tr('Médico 3d', 'MD 3d Trial', 'Médico 3d')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleFillTestAccount('student')}
-                      className="px-2 py-2 rounded-lg text-[11px] font-medium bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:hover:bg-cyan-900/50 text-teal-800 dark:text-cyan-300 border border-cyan-200/80 dark:border-cyan-800/60 transition-colors"
-                    >
-                      {tr('Acadêmico 3d', 'Student 3d', 'Estudiante 3d')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleFillTestAccount('expired')}
-                      className="px-2 py-2 rounded-lg text-[11px] font-medium bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/60 transition-colors"
-                    >
-                      {tr(
-                        'Expirada',
-                        'Expired',
-                        'Expirada'
-                      )}
-                    </button>
-                  </div>
-                </div>
               </form>
             )}
 
@@ -469,6 +844,8 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                     <input
                       type="text"
                       required
+                      minLength={2}
+                      maxLength={120}
                       value={regName}
                       onChange={(e) => setRegName(e.target.value)}
                       placeholder={
@@ -529,19 +906,20 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                         'Matrícula / Colegiado Médico'
                       )}
                     </label>
-                    <div className="relative">
-                      <Award className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus-within:ring-2 focus-within:ring-cyan-500/50 overflow-hidden">
+                      <span className="flex items-center gap-1.5 pl-3 pr-2.5 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 bg-slate-100/90 dark:bg-slate-700/60 border-r border-slate-200 dark:border-slate-700 select-none shrink-0">
+                        <Award className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400" />
+                        <span>CRM/</span>
+                      </span>
                       <input
                         type="text"
                         required={!regIsStudent}
+                        minLength={3}
+                        maxLength={36}
                         value={regCrm}
-                        onChange={(e) => setRegCrm(e.target.value)}
-                        placeholder={tr(
-                          'CRM/SP 123456',
-                          'MD / License 123456',
-                          'Matrícula / Col. 123456'
-                        )}
-                        className="w-full text-sm pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                        onChange={(e) => setRegCrm(normalizeCrmSuffix(e.target.value))}
+                        placeholder="SP 123456"
+                        className="w-full text-sm px-3 py-2 bg-transparent text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none uppercase"
                       />
                     </div>
                   </div>
@@ -556,6 +934,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                     <input
                       type="email"
                       required
+                      maxLength={160}
                       value={regEmail}
                       onChange={(e) => setRegEmail(e.target.value)}
                       placeholder="medico@clinica.com"
@@ -608,21 +987,241 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full py-3 px-4 rounded-xl bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md transition-colors"
+                  disabled={isSubmitting}
+                  className="w-full py-3 px-4 rounded-xl bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md transition-colors disabled:opacity-60"
                 >
-                  <Sparkles className="w-4 h-4 text-cyan-300" />
-                  <span>
-                    {tr(
-                      'Começar 3 Dias Grátis',
-                      'Start 3-Day Free Trial',
-                      'Comenzar 3 Días Gratis'
-                    )}
-                  </span>
+                  {isSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4 text-cyan-300" />
+                      <span>
+                        {tr(
+                          'Começar 3 Dias Grátis',
+                          'Start 3-Day Free Trial',
+                          'Comenzar 3 Días Gratis'
+                        )}
+                      </span>
+                    </>
+                  )}
                 </button>
               </form>
             )}
 
-            {/* VIEW 3: PAYMENT / RENEWAL */}
+            {/* VIEW 3: PENDING EMAIL VERIFICATION */}
+            {viewMode === 'verify_email' && (
+              <div className="p-6 space-y-4">
+                <div className="p-3.5 rounded-xl bg-teal-50/90 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/70 text-xs space-y-1.5 text-teal-900 dark:text-cyan-200">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <Mail className="w-4 h-4 text-teal-700 dark:text-cyan-400 shrink-0" />
+                    <span>
+                      {tr(
+                        'Link de confirmação enviado',
+                        'Verification link sent',
+                        'Enlace de verificación enviado'
+                      )}
+                    </span>
+                  </p>
+                  <p className="leading-relaxed">
+                    {tr(
+                      `Enviamos um link para ${pendingVerifyEmail || 'seu e-mail'}. Abra sua caixa de entrada (ou spam), clique no link e depois toque no botão abaixo.`,
+                      `We sent a link to ${pendingVerifyEmail || 'your email'}. Open your inbox (or spam), click the link, and then tap the button below.`,
+                      `Enviamos un enlace a ${pendingVerifyEmail || 'su correo'}. Abra su bandeja de entrada (o spam), haga clic en el enlace y luego pulse el botón de abajo.`
+                    )}
+                  </p>
+                </div>
+
+                {verifyFeedback && (
+                  <div
+                    role="status"
+                    className={`p-3 rounded-xl border text-xs ${
+                      verifyFeedback.type === 'error'
+                        ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+                        : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {verifyFeedback.text}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleCheckEmailVerified}
+                  className="w-full py-3 px-4 rounded-xl bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md transition-colors disabled:opacity-60"
+                >
+                  {isSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-cyan-300" />
+                      <span>
+                        {tr(
+                          'Já confirmei o e-mail — Entrar',
+                          'I verified my email — Continue',
+                          'Ya confirmé el correo — Entrar'
+                        )}
+                      </span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleResendVerification}
+                  className="w-full py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>
+                    {tr(
+                      'Reenviar e-mail de confirmação',
+                      'Resend verification email',
+                      'Reenviar correo de confirmación'
+                    )}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleSwitchAccount}
+                  className="w-full py-2 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 flex items-center justify-center gap-1"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>
+                    {tr(
+                      'Usar outro e-mail / Voltar ao Login',
+                      'Use another email / Back to Sign In',
+                      'Usar otro correo / Volver al inicio'
+                    )}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* VIEW 4: COMPLETE PROFILE (fallback if verified on another device before profile doc existed) */}
+            {viewMode === 'complete_profile' && (
+              <form onSubmit={handleCompleteProfileSubmit} className="p-6 space-y-3.5">
+                <div className="p-3 rounded-xl bg-teal-50/80 dark:bg-teal-950/40 border border-teal-200/80 dark:border-teal-800/60 text-xs text-teal-900 dark:text-cyan-200">
+                  {tr(
+                    'E-mail verificado! Confirme seu nome e registro profissional para criar seu perfil e liberar os 3 dias grátis.',
+                    'Email verified! Confirm your name and medical license details to unlock your 3-day free trial.',
+                    '¡Correo verificado! Confirme su nombre y datos profesionales para activar sus 3 días gratis.'
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {regIsStudent
+                      ? tr(
+                          'Nome Completo do(a) Acadêmico(a)',
+                          'Full Name (Medical Student)',
+                          'Nombre Completo del/de la Estudiante'
+                        )
+                      : tr(
+                          'Nome Completo do(a) Médico(a)',
+                          'Full Name',
+                          'Nombre Completo del/de la Médico/a'
+                        )}
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={120}
+                      value={regName}
+                      onChange={(e) => setRegName(e.target.value)}
+                      className="w-full text-sm pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/50 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={regIsStudent}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setRegIsStudent(checked);
+                      if (checked) setRegCrm('');
+                    }}
+                    className="mt-0.5 rounded border-slate-300 text-teal-700 focus:ring-cyan-500"
+                  />
+                  <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    {tr(
+                      'Não possuo CRM — sou Acadêmico(a) de Medicina',
+                      'I do not have a medical license — Medical Student',
+                      'No tengo matrícula médica — soy Estudiante de Medicina'
+                    )}
+                  </span>
+                </label>
+
+                {!regIsStudent && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      {tr(
+                        'CRM / Registro Profissional',
+                        'Medical License / ID',
+                        'Matrícula / Colegiado Médico'
+                      )}
+                    </label>
+                    <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus-within:ring-2 focus-within:ring-cyan-500/50 overflow-hidden">
+                      <span className="flex items-center gap-1.5 pl-3 pr-2.5 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 bg-slate-100/90 dark:bg-slate-700/60 border-r border-slate-200 dark:border-slate-700 select-none shrink-0">
+                        <Award className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400" />
+                        <span>CRM/</span>
+                      </span>
+                      <input
+                        type="text"
+                        required={!regIsStudent}
+                        minLength={3}
+                        maxLength={36}
+                        value={regCrm}
+                        onChange={(e) => setRegCrm(normalizeCrmSuffix(e.target.value))}
+                        placeholder="SP 123456"
+                        className="w-full text-sm px-3 py-2 bg-transparent text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none uppercase"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {regError && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-300"
+                  >
+                    {regError}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full py-3 px-4 rounded-xl bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md transition-colors disabled:opacity-60"
+                >
+                  {isSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <span>
+                      {tr('Salvar Perfil e Entrar', 'Save Profile & Continue', 'Guardar y Entrar')}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSwitchAccount}
+                  className="w-full py-2 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 flex items-center justify-center gap-1"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{tr('Sair', 'Sign Out', 'Salir')}</span>
+                </button>
+              </form>
+            )}
+
+            {/* VIEW 5: STRIPE CREDIT-CARD SUBSCRIPTION & PORTAL MANAGEMENT */}
             {viewMode === 'payment' && (
               <div className="p-6 space-y-4">
                 {expiredAccount && (
@@ -641,138 +1240,356 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                   </div>
                 )}
 
-                {/* Plan cards */}
-                <div className="space-y-2">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {tr('Escolha seu Plano', 'Choose Your Plan', 'Elige tu Plan')}
-                  </label>
+                {existingSession ? (() => {
+                  const activePricing = getRegionPricingDisplay(effectiveRegion, lang);
+                  const activeMonth1 = existingSession.month1Display || activePricing.month1Display;
+                  const activeMonthly = existingSession.monthlyDisplay || activePricing.monthlyDisplay;
 
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPlan('monthly')}
-                    className={`w-full p-3.5 rounded-xl border text-left transition-all flex items-center justify-between ${
-                      selectedPlan === 'monthly'
-                        ? 'border-teal-700 dark:border-cyan-500 bg-teal-50/70 dark:bg-teal-950/40'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/40'
-                    }`}
-                  >
-                    <div>
-                      <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                        {tr('Plano Mensal', 'Monthly Plan', 'Plan Mensual')}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {tr(
-                          'Renovação mensal · Cancele quando quiser',
-                          'Cancel anytime',
-                          'Renovación mensual · Cancela cuando quieras'
-                        )}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-base font-bold text-teal-800 dark:text-cyan-300">
-                        R$ 89,90
-                      </span>
-                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                        /{tr('mês', 'mo', 'mes')}
-                      </span>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPlan('annual')}
-                    className={`w-full p-3.5 rounded-xl border text-left transition-all flex items-center justify-between ${
-                      selectedPlan === 'annual'
-                        ? 'border-teal-700 dark:border-cyan-500 bg-teal-50/70 dark:bg-teal-950/40'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/40'
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                          {tr('Plano Anual', 'Annual Plan', 'Plan Anual')}
-                        </p>
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
-                          -15%
+                  return (
+                  /* SUBSCRIPTION ACTIVE / TRIALING: MANAGE OR CANCEL VIA STRIPE PORTAL */
+                  <div className="space-y-3.5">
+                    <div className="p-4 rounded-xl border border-teal-200 dark:border-cyan-800/60 bg-teal-50/70 dark:bg-teal-950/40 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wide text-teal-800 dark:text-cyan-300">
+                          {existingSession.subscriptionStatus === 'trial'
+                            ? tr('Período Grátis Ativo', 'Free Trial Active', 'Período Gratis Activo')
+                            : existingSession.billingPhase === 'month1_activation'
+                              ? tr('Assinatura Ativa · 1º Mês', 'Active Subscription · Month 1', 'Suscripción Activa · 1er Mes')
+                              : tr('Assinatura Mensal Ativa', 'Monthly Subscription Active', 'Suscripción Mensual Activa')}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-white dark:bg-slate-800 text-teal-800 dark:text-cyan-300 border border-teal-200 dark:border-slate-700">
+                          {existingSession.daysRemaining}{' '}
+                          {tr('dia(s)', 'day(s)', 'día(s)')}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {tr(
-                          'Melhor custo-benefício',
-                          'Billed annually',
-                          'Mejor relación costo-beneficio'
-                        )}
+
+                      <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                        {existingSession.cancelAtPeriodEnd
+                          ? tr(
+                              'Cancelamento já agendado: seu acesso continua liberado até o fim do período atual, sem novas cobranças.',
+                              'Cancellation scheduled: your access remains active until the end of the current period with no further charges.',
+                              'Cancelación programada: su acceso sigue activo hasta el fin del período actual, sin nuevos cobros.'
+                            )
+                          : existingSession.subscriptionStatus === 'trial'
+                            ? tr(
+                                `Ao término do 3º dia, a Stripe cobra ${activeMonth1} (1º mês). Somente a partir do 2º mês passa a cobrar ${activeMonthly}/mês. Cancele abaixo antes do término se não quiser continuar.`,
+                                `At the end of day 3, Stripe charges ${activeMonth1} (Month 1). ${activeMonthly}/mo is charged only from Month 2 onward. Cancel below before the trial ends if you do not wish to continue.`,
+                                `Al finalizar el 3er día, Stripe cobra ${activeMonth1} (1er mes). Solo a partir del 2º mes cobra ${activeMonthly}/mes. Cancela abajo antes de que termine si no deseas continuar.`
+                              )
+                            : existingSession.billingPhase === 'month1_activation'
+                              ? tr(
+                                  `Você está no 1º mês (${activeMonth1}). Somente a partir do 2º mês a renovação automática passa para ${activeMonthly}/mês.`,
+                                  `You are in Month 1 (${activeMonth1}). Only from Month 2 onward does automatic renewal shift to ${activeMonthly}/mo.`,
+                                  `Estás en el 1er mes (${activeMonth1}). Solo a partir del 2º mes la renovación automática pasa a ${activeMonthly}/mes.`
+                                )
+                              : tr(
+                                  `Renovação automática mensal ativa no valor de ${activeMonthly}/mês.`,
+                                  `Automatic monthly renewal active at ${activeMonthly}/mo.`,
+                                  `Renovación automática mensual activa de ${activeMonthly}/mes.`
+                                )}
                       </p>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-base font-bold text-teal-800 dark:text-cyan-300">
-                        R$ 75,90
-                      </span>
-                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                        /{tr('mês', 'mo', 'mes')}
-                      </span>
-                    </div>
-                  </button>
-                </div>
 
-                {/* Payment method preview */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    {tr('Forma de Pagamento', 'Payment Method', 'Método de Pago')}
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
+                      {existingSession.currentPeriodEnd && (
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 pt-1">
+                          <CalendarClock className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400 shrink-0" />
+                          <span>
+                            {tr('Próxima data de ciclo:', 'Current cycle ends:', 'Fin del ciclo actual:')}{' '}
+                            {new Date(existingSession.currentPeriodEnd).toLocaleDateString(
+                              lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'pt-BR'
+                            )}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {paymentFeedback && (
+                      <div
+                        role="status"
+                        className={`p-3 rounded-xl border text-xs ${
+                          paymentFeedback.type === 'error'
+                            ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300'
+                            : 'bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800 text-teal-900 dark:text-cyan-200'
+                        }`}
+                      >
+                        {paymentFeedback.text}
+                      </div>
+                    )}
+
                     <button
                       type="button"
-                      onClick={() => setPaymentMethod('card')}
-                      className={`py-2 px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                        paymentMethod === 'card'
-                          ? 'bg-slate-900 dark:bg-slate-700 text-white border-slate-900 dark:border-slate-600'
-                          : 'bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                      }`}
+                      disabled={isBillingActionLoading}
+                      onClick={handleOpenStripePortal}
+                      className="w-full py-3 px-4 rounded-xl bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md transition-colors disabled:opacity-60"
                     >
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>{tr('Cartão', 'Credit Card', 'Tarjeta')}</span>
+                      {isBillingActionLoading ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <>
+                          <CreditCard className="w-4 h-4 text-cyan-300" />
+                          <span>
+                            {tr(
+                              'Gerenciar / Cancelar Assinatura',
+                              'Manage / Cancel Subscription',
+                              'Gestionar / Cancelar Suscripción'
+                            )}
+                          </span>
+                        </>
+                      )}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('pix')}
-                      className={`py-2 px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                        paymentMethod === 'pix'
-                          ? 'bg-slate-900 dark:bg-slate-700 text-white border-slate-900 dark:border-slate-600'
-                          : 'bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                      }`}
-                    >
-                      <QrCode className="w-3.5 h-3.5" />
-                      <span>PIX</span>
-                    </button>
+
+                    {portalUrl && (
+                      <div className="space-y-2 p-3 rounded-xl border border-teal-300 dark:border-cyan-700 bg-teal-50/70 dark:bg-teal-950/30">
+                        <a
+                          href={portalUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-cyan-500 dark:hover:bg-cyan-400 dark:text-slate-950 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <span>
+                            {tr(
+                              'Abrir Portal Seguro da Stripe',
+                              'Open Stripe Customer Portal',
+                              'Abrir Portal de Clientes Stripe'
+                            )}
+                          </span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                        <button
+                          type="button"
+                          disabled={isBillingActionLoading}
+                          onClick={handleConfirmOrRefreshBilling}
+                          className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>
+                            {tr(
+                              'Já atualizei na Stripe — Atualizar status',
+                              'I updated on Stripe — Refresh status',
+                              'Ya actualicé en Stripe — Actualizar estado'
+                            )}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                   </div>
-                </div>
+                  );
+                })() : (() => {
+                  const checkoutPricing = getRegionPricingDisplay(effectiveRegion, lang);
 
-                <div className="p-2.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 text-[11px] text-slate-600 dark:text-slate-400 flex items-start gap-2">
-                  <ShieldCheck className="w-4 h-4 text-teal-700 dark:text-cyan-400 shrink-0 mt-0.5" />
-                  <span>
-                    {tr(
-                      'Checkout simulado (sem backend): ao confirmar abaixo, o pagamento é simulado na hora e o acesso é liberado.',
-                      'Prototype checkout (no backend): clicking below simulates instant payment confirmation and unlocks access.',
-                      'Pago simulado (sin backend): al confirmar abajo, se simula el pago al instante y se habilita el acceso.'
-                    )}
-                  </span>
-                </div>
+                  return (
+                  /* NO ACTIVE SUBSCRIPTION YET: AUTOMATIC REGION CARD TRIAL CHECKOUT */
+                  <div className="space-y-3.5">
 
-                <button
-                  type="button"
-                  onClick={handleConfirmSimulatedPayment}
-                  className="w-full py-3 px-4 rounded-xl bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md transition-colors"
-                >
-                  <CheckCircle2 className="w-4 h-4 text-cyan-300" />
-                  <span>
-                    {tr(
-                      'Confirmar Pagamento (Simulado) e Liberar',
-                      'Confirm Payment (Simulated) & Unlock',
-                      'Confirmar Pago (Simulado) y Activar'
+                    <div className="p-4 rounded-xl border border-teal-700/60 dark:border-cyan-500/60 bg-teal-50/70 dark:bg-teal-950/40 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {billingStatus?.eligibleForTrial === false
+                            ? billingStatus?.requiresActivationFee
+                              ? tr(
+                                  'Reativar UltrAI Med (Adesão + Mensal)',
+                                  'Reactivate UltrAI Med',
+                                  'Reactivar UltrAI Med'
+                                )
+                              : tr(
+                                  'Reativar Assinatura Mensal',
+                                  'Reactivate Monthly Subscription',
+                                  'Reactivar Suscripción Mensual'
+                                )
+                            : tr(
+                                'Teste Grátis de 3 Dias no Cartão',
+                                '3-Day Free Card Trial',
+                                'Prueba Gratis de 3 Días con Tarjeta'
+                              )}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 shrink-0">
+                          {billingStatus?.eligibleForTrial === false
+                            ? billingStatus?.requiresActivationFee
+                              ? tr(
+                                  `${checkoutPricing.month1Display} hoje`,
+                                  `${checkoutPricing.month1Display} today`,
+                                  `${checkoutPricing.month1Display} hoy`
+                                )
+                              : `${checkoutPricing.monthlyDisplay}/${tr('mês', 'mo', 'mes')}`
+                            : tr(
+                                `${checkoutPricing.zeroDisplay} hoje`,
+                                `${checkoutPricing.zeroDisplay} today`,
+                                `${checkoutPricing.zeroDisplay} hoy`
+                              )}
+                        </span>
+                      </div>
+
+                      {billingStatus?.eligibleForTrial !== false ? (
+                        <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+                          <li className="flex items-start gap-2">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400 shrink-0 mt-0.5" />
+                            <span>
+                              <strong>{tr('Dias 1 a 3:', 'Days 1–3:', 'Días 1–3:')}</strong>{' '}
+                              {tr(
+                                `${checkoutPricing.zeroDisplay} hoje (acesso imediato completo).`,
+                                `${checkoutPricing.zeroDisplay} today (instant full access).`,
+                                `${checkoutPricing.zeroDisplay} hoy (acceso completo inmediato).`
+                              )}
+                            </span>
+                          </li>
+                          <li className="flex items-start gap-2">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400 shrink-0 mt-0.5" />
+                            <span>
+                              <strong>{tr('Ao término do 3º dia:', 'At end of Day 3:', 'Al término del 3er día:')}</strong>{' '}
+                              {tr(
+                                `a Stripe cobra ${checkoutPricing.month1Display} (referente ao 1º mês).`,
+                                `Stripe charges ${checkoutPricing.month1Display} (for Month 1).`,
+                                `Stripe cobra ${checkoutPricing.month1Display} (correspondiente al 1er mes).`
+                              )}
+                            </span>
+                          </li>
+                          <li className="flex items-start gap-2">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400 shrink-0 mt-0.5" />
+                            <span>
+                              <strong>{tr('Somente a partir do 2º mês:', 'Only from Month 2:', 'Solo desde el 2º mes:')}</strong>{' '}
+                              {tr(
+                                `cobra ${checkoutPricing.monthlyDisplay}/mês automático. Cancele antes sem cobrança.`,
+                                `charges ${checkoutPricing.monthlyDisplay}/mo automatically. Cancel before with no charge.`,
+                                `cobra ${checkoutPricing.monthlyDisplay}/mes automático. Cancela antes sin costo.`
+                              )}
+                            </span>
+                          </li>
+                        </ul>
+                      ) : billingStatus?.requiresActivationFee ? (
+                        <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                          {tr(
+                            `Seu período grátis já foi utilizado. Ative hoje por ${checkoutPricing.month1Display} (1º mês) e continue por ${checkoutPricing.monthlyDisplay}/mês a partir do 2º mês.`,
+                            `Your free trial was already used. Activate today for ${checkoutPricing.month1Display} (Month 1) and continue at ${checkoutPricing.monthlyDisplay}/mo from Month 2.`,
+                            `Tu prueba gratis ya fue utilizada. Activa hoy por ${checkoutPricing.month1Display} (1er mes) y continúa por ${checkoutPricing.monthlyDisplay}/mes desde el 2º mes.`
+                          )}
+                        </p>
+                      ) : (
+                        <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                          {tr(
+                            `Retorne imediatamente com sua assinatura mensal recorrente de ${checkoutPricing.monthlyDisplay}/mês (sem nova taxa de adesão).`,
+                            `Resume immediately with your monthly subscription at ${checkoutPricing.monthlyDisplay}/mo (no activation fee).`,
+                            `Reanuda de inmediato con tu suscripción mensual de ${checkoutPricing.monthlyDisplay}/mes (sin nueva tarifa de activación).`
+                          )}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center gap-2.5 text-xs">
+                      <CreditCard className="w-4 h-4 text-teal-700 dark:text-cyan-400 shrink-0" />
+                      <div>
+                        <p className="font-semibold text-slate-800 dark:text-slate-100">
+                          {tr(
+                            'Cartão de Crédito Internacional (Stripe)',
+                            'Credit Card via Stripe',
+                            'Tarjeta de Crédito vía Stripe'
+                          )}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {tr(
+                            'Seus dados do cartão ficam protegidos na Stripe e você pode cancelar em 1 clique dentro do app.',
+                            'Card details are secured by Stripe and you can cancel anytime right inside the app.',
+                            'Tus datos están protegidos por Stripe y puedes cancelar en cualquier momento desde la app.'
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    {paymentFeedback && (
+                      <div
+                        role="status"
+                        className={`p-3 rounded-xl border text-xs ${
+                          paymentFeedback.type === 'error'
+                            ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300'
+                            : 'bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800 text-teal-900 dark:text-cyan-200'
+                        }`}
+                      >
+                        {paymentFeedback.text}
+                      </div>
                     )}
-                  </span>
-                </button>
+
+                    <button
+                      type="button"
+                      disabled={isBillingActionLoading}
+                      onClick={handleStartStripeCheckout}
+                      className="w-full py-3 px-4 rounded-xl bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md transition-colors disabled:opacity-60"
+                    >
+                      {isBillingActionLoading ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <>
+                          <ShieldCheck className="w-4 h-4 text-cyan-300" />
+                          <span>
+                            {billingStatus?.eligibleForTrial === false
+                              ? tr(
+                                  'Ativar Assinatura no Cartão',
+                                  'Activate Card Subscription',
+                                  'Activar Suscripción con Tarjeta'
+                                )
+                              : tr(
+                                  'Cadastrar Cartão e Liberar 3 Dias Grátis',
+                                  'Add Card & Start 3-Day Free Trial',
+                                  'Registrar Tarjeta y Activar 3 Días Gratis'
+                                )}
+                          </span>
+                          <ArrowRight className="w-4 h-4" />
+                        </>
+                      )}
+                    </button>
+
+                    {checkoutUrl && (
+                      <div className="space-y-2 p-3 rounded-xl border border-teal-300 dark:border-cyan-700 bg-teal-50/70 dark:bg-teal-950/30">
+                        <a
+                          href={checkoutUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-cyan-500 dark:hover:bg-cyan-400 dark:text-slate-950 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <span>
+                            {tr(
+                              'Abrir Checkout Seguro da Stripe',
+                              'Open Stripe Secure Checkout',
+                              'Abrir Stripe Checkout Seguro'
+                            )}
+                          </span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                        <button
+                          type="button"
+                          disabled={isBillingActionLoading}
+                          onClick={handleConfirmOrRefreshBilling}
+                          className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400" />
+                          <span>
+                            {tr(
+                              'Já concluí na Stripe — Liberar Acesso',
+                              'I completed checkout — Unlock Access',
+                              'Ya completé en Stripe — Habilitar Acceso'
+                            )}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
+                    {!checkoutUrl && (
+                      <button
+                        type="button"
+                        disabled={isBillingActionLoading}
+                        onClick={handleConfirmOrRefreshBilling}
+                        className="w-full py-2 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>
+                          {tr(
+                            'Já cadastrei o cartão — Verificar acesso',
+                            'Already added card — Verify access',
+                            'Ya registré la tarjeta — Verificar acceso'
+                          )}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                  );
+                })()}
 
                 <button
                   type="button"
@@ -780,16 +1597,16 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                     if (onCancelUpgrade && existingSession) {
                       onCancelUpgrade();
                     } else {
-                      setViewMode('login');
+                      void handleSwitchAccount();
                     }
                   }}
-                  className="w-full py-2 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 flex items-center justify-center gap-1"
+                  className="w-full py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white flex items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 rounded-xl"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>
                     {existingSession && onCancelUpgrade
                       ? tr('Voltar para o App', 'Back to Workstation', 'Volver a la Estación')
-                      : tr('Voltar para o Login', 'Back to Sign In', 'Volver al Inicio de Sesión')}
+                      : tr('Sair / Entrar com outra conta', 'Sign out / Switch account', 'Salir / Cambiar cuenta')}
                   </span>
                 </button>
               </div>
