@@ -183,8 +183,15 @@ const cachedStripePricesByRegion = new Map<BillingRegion, RegionStripePrices>();
 const ensureStripePricesPromises = new Map<BillingRegion, Promise<RegionStripePrices>>();
 
 function getStripeClient(): Stripe | null {
-  const key = process.env.STRIPE_SECRET_KEY?.trim();
-  if (!key || key === "MY_STRIPE_SECRET_KEY") {
+  const rawLiveKey = process.env.STRIPE_LIVE_SECRET_KEY?.trim();
+  const rawLegacyKey = process.env.STRIPE_SECRET_KEY?.trim();
+  const key =
+    rawLiveKey && rawLiveKey !== "MY_STRIPE_LIVE_SECRET_KEY"
+      ? rawLiveKey
+      : rawLegacyKey && rawLegacyKey !== "MY_STRIPE_SECRET_KEY"
+      ? rawLegacyKey
+      : "";
+  if (!key) {
     return null;
   }
   if (!cachedStripeClient || cachedStripeSecretKey !== key) {
@@ -1743,10 +1750,10 @@ async function startServer() {
         res.status(503).json({
           error:
             lang === "en"
-              ? "Stripe is not configured on the server yet (STRIPE_SECRET_KEY)."
+              ? "Stripe is not configured on the server yet (STRIPE_LIVE_SECRET_KEY)."
               : lang === "es"
-              ? "Stripe aún no está configurado en el servidor (STRIPE_SECRET_KEY)."
-              : "A chave STRIPE_SECRET_KEY ainda não está configurada no servidor.",
+              ? "Stripe aún no está configurado en el servidor (STRIPE_LIVE_SECRET_KEY)."
+              : "A chave STRIPE_LIVE_SECRET_KEY ainda não está configurada no servidor.",
         });
         return;
       }
