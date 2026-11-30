@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
+import { createServer as createHttpServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
@@ -572,6 +573,52 @@ async function findOrCreateStripeCustomer(
   return created;
 }
 
+function extractSchedulePhaseDiscounts(
+  schedule: Stripe.SubscriptionSchedule,
+  sub: Stripe.Subscription
+): Stripe.SubscriptionScheduleUpdateParams.Phase.Discount[] {
+  const fromPhase = (schedule.phases[0]?.discounts ?? [])
+    .map((d): Stripe.SubscriptionScheduleUpdateParams.Phase.Discount | null => {
+      if (d.discount) {
+        return {
+          discount: typeof d.discount === "string" ? d.discount : d.discount.id,
+        };
+      }
+      if (d.promotion_code) {
+        return {
+          promotion_code:
+            typeof d.promotion_code === "string"
+              ? d.promotion_code
+              : d.promotion_code.id,
+        };
+      }
+      if (d.coupon) {
+        return {
+          coupon: typeof d.coupon === "string" ? d.coupon : d.coupon.id,
+        };
+      }
+      return null;
+    })
+    .filter(
+      (d): d is Stripe.SubscriptionScheduleUpdateParams.Phase.Discount =>
+        d !== null
+    );
+
+  if (fromPhase.length > 0) {
+    return fromPhase;
+  }
+
+  return (sub.discounts ?? [])
+    .map((item): Stripe.SubscriptionScheduleUpdateParams.Phase.Discount | null => {
+      const id = typeof item === "string" ? item : item?.id;
+      return id ? { discount: id } : null;
+    })
+    .filter(
+      (d): d is Stripe.SubscriptionScheduleUpdateParams.Phase.Discount =>
+        d !== null
+    );
+}
+
 async function applyBillingScheduleIfNeeded(
   stripe: Stripe,
   sub: Stripe.Subscription
@@ -601,6 +648,10 @@ async function applyBillingScheduleIfNeeded(
         from_subscription: sub.id,
       });
       const currentStart = schedule.phases[0]?.start_date ?? sub.start_date;
+      const inheritedDiscounts = extractSchedulePhaseDiscounts(schedule, sub);
+      const discountProp =
+        inheritedDiscounts.length > 0 ? { discounts: inheritedDiscounts } : {};
+
       await stripe.subscriptionSchedules.update(schedule.id, {
         end_behavior: "release",
         proration_behavior: "none",
@@ -611,17 +662,20 @@ async function applyBillingScheduleIfNeeded(
             trial_end: sub.trial_end,
             items: [{ price: prices.month1PriceId, quantity: 1 }],
             proration_behavior: "none",
+            ...discountProp,
           },
           {
             start_date: sub.trial_end,
             duration: { interval: "month", interval_count: 1 },
             items: [{ price: prices.month1PriceId, quantity: 1 }],
             proration_behavior: "none",
+            ...discountProp,
           },
           {
             duration: { interval: "month", interval_count: 1 },
             items: [{ price: prices.monthlyPriceId, quantity: 1 }],
             proration_behavior: "none",
+            ...discountProp,
           },
         ],
       });
@@ -644,6 +698,10 @@ async function applyBillingScheduleIfNeeded(
         from_subscription: sub.id,
       });
       const currentStart = schedule.phases[0]?.start_date ?? sub.start_date;
+      const inheritedDiscounts = extractSchedulePhaseDiscounts(schedule, sub);
+      const discountProp =
+        inheritedDiscounts.length > 0 ? { discounts: inheritedDiscounts } : {};
+
       await stripe.subscriptionSchedules.update(schedule.id, {
         end_behavior: "release",
         proration_behavior: "none",
@@ -653,11 +711,13 @@ async function applyBillingScheduleIfNeeded(
             duration: { interval: "month", interval_count: 1 },
             items: [{ price: prices.month1PriceId, quantity: 1 }],
             proration_behavior: "none",
+            ...discountProp,
           },
           {
             duration: { interval: "month", interval_count: 1 },
             items: [{ price: prices.monthlyPriceId, quantity: 1 }],
             proration_behavior: "none",
+            ...discountProp,
           },
         ],
       });
@@ -1597,6 +1657,7 @@ function buildPatientContextText(
 
 async function startServer() {
   const app = express();
+  const httpServer = createHttpServer(app);
   app.use(express.json({ limit: "25mb" }));
 
   // Endpoints de Assinatura / Pagamento Stripe (Cartão de Crédito multi-região: BR, LatAm, EUA, Europa)
@@ -1783,6 +1844,7 @@ async function startServer() {
           customer: customer.id,
           allowed_payment_method_types: ["card"],
           payment_method_collection: "always",
+          allow_promotion_codes: true,
           locale: lang === "en" ? "en" : lang === "es" ? "es" : "pt-BR",
           line_items: [{ price: initialPriceId, quantity: 1 }],
           subscription_data: {
@@ -2517,8 +2579,13 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
   // Vite middleware para desenvolvimento, ou arquivos estáticos em produção
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
+    const isHmrDisabled = process.env.DISABLE_HMR === "true";
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+        hmr: isHmrDisabled ? false : { server: httpServer },
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);
@@ -2530,7 +2597,7 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`UltrAI Med server running at http://0.0.0.0:${PORT}`);
   });
 }
