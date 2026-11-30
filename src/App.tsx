@@ -333,7 +333,8 @@ export default function App() {
 
       if (session) {
         report.radiologistName = session.name;
-        report.crm = session.crm;
+        report.isStudent = Boolean(session.isStudent);
+        report.crm = session.isStudent ? '' : session.crm;
       }
 
       storageService.saveReport(report);
@@ -727,6 +728,7 @@ export default function App() {
                       <StructuredReportView
                         report={activeReport}
                         patient={activePatient}
+                        session={session}
                         imageDataUrl={capturedImage}
                         justGenerated={justGeneratedReport && !isAnalyzing}
                         onUpdateReport={(updated) => {
@@ -797,6 +799,7 @@ export default function App() {
         activeExam={activeExam}
         activeReport={activeReport}
         activeImageDataUrl={capturedImage}
+        session={session}
       />
       <OfflineIndicator />
     </div>

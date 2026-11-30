@@ -27,6 +27,7 @@ interface SessionSnapshot {
   accountId: string;
   name: string;
   crm: string;
+  isStudent?: boolean;
   email: string;
   subscriptionStatus: SubscriptionStatus;
   trialEndsAt: string;
@@ -40,7 +41,18 @@ function buildInitialAccounts(): PhysicianAccount[] {
       id: 'doc-trial-demo',
       name: 'Dra. Mariana Albuquerque',
       crm: 'CRM/SP 148920',
+      isStudent: false,
       email: 'dra.demo@ultraimed.com',
+      password: '123456',
+      trialEndsAt: new Date(now + TRIAL_DAYS * DAY_MS).toISOString(),
+      subscriptionStatus: 'trial',
+    },
+    {
+      id: 'acad-trial-demo',
+      name: 'Lucas Mendes',
+      crm: '',
+      isStudent: true,
+      email: 'academico.demo@ultraimed.com',
       password: '123456',
       trialEndsAt: new Date(now + TRIAL_DAYS * DAY_MS).toISOString(),
       subscriptionStatus: 'trial',
@@ -49,6 +61,7 @@ function buildInitialAccounts(): PhysicianAccount[] {
       id: 'doc-expired-demo',
       name: 'Dr. Eduardo Nogueira',
       crm: 'CRM/RJ 529104',
+      isStudent: false,
       email: 'expirado@ultraimed.com',
       password: '123456',
       trialEndsAt: new Date(now - 2 * DAY_MS).toISOString(),
@@ -125,6 +138,7 @@ class AuthService {
     id: string;
     name: string;
     crm: string;
+    isStudent?: boolean;
     email: string;
   } | null = null;
 
@@ -137,6 +151,7 @@ class AuthService {
       accountId: account.id,
       name: account.name,
       crm: account.crm,
+      isStudent: Boolean(account.isStudent),
       email: account.email,
       subscriptionStatus: account.subscriptionStatus,
       trialEndsAt: account.trialEndsAt,
@@ -175,6 +190,7 @@ class AuthService {
         accountId: parsed.accountId,
         name: parsed.name,
         crm: parsed.crm || '',
+        isStudent: Boolean(parsed.isStudent),
         email: parsed.email,
         subscriptionStatus: parsed.subscriptionStatus || 'trial',
         trialEndsAt: parsed.trialEndsAt || new Date(Date.now() + TRIAL_DAYS * DAY_MS).toISOString(),
@@ -196,6 +212,7 @@ class AuthService {
             accountId: parsed.accountId,
             name: parsed.name,
             crm: parsed.crm || '',
+            isStudent: Boolean(parsed.isStudent),
             email: parsed.email,
             subscriptionStatus: parsed.subscriptionStatus || 'trial',
             trialEndsAt:
@@ -237,6 +254,7 @@ class AuthService {
         id: snapshot.accountId,
         name: snapshot.name,
         crm: snapshot.crm,
+        isStudent: Boolean(snapshot.isStudent),
         email: snapshot.email,
         password: '',
         trialEndsAt: snapshot.trialEndsAt,
@@ -279,6 +297,20 @@ class AuthService {
         }
         this.saveStore(seeded, { syncBackup: false });
         return seeded;
+      }
+      if (!parsed.accounts.some((a) => a.id === 'acad-trial-demo')) {
+        const now = Date.now();
+        parsed.accounts.push({
+          id: 'acad-trial-demo',
+          name: 'Lucas Mendes',
+          crm: '',
+          isStudent: true,
+          email: 'academico.demo@ultraimed.com',
+          password: '123456',
+          trialEndsAt: new Date(now + TRIAL_DAYS * DAY_MS).toISOString(),
+          subscriptionStatus: 'trial',
+        });
+        this.saveStore(parsed, { syncBackup: false });
       }
       if (!parsed.activeAccountId) {
         const backup = this.readBackupSnapshot();
@@ -355,6 +387,7 @@ class AuthService {
       accountId: account.id,
       name: account.name,
       crm: account.crm,
+      isStudent: Boolean(account.isStudent),
       email: account.email,
       subscriptionStatus: status,
       daysRemaining,
@@ -385,6 +418,7 @@ class AuthService {
         id: account.id,
         name: account.name,
         crm: account.crm,
+        isStudent: Boolean(account.isStudent),
         email: account.email,
       };
       account.subscriptionStatus = 'expired';
@@ -428,6 +462,7 @@ class AuthService {
         id: idbAccount.id,
         name: idbAccount.name,
         crm: idbAccount.crm,
+        isStudent: Boolean(idbAccount.isStudent),
         email: idbAccount.email,
       };
       idbAccount.subscriptionStatus = 'expired';
@@ -473,6 +508,7 @@ class AuthService {
           id: account.id,
           name: account.name,
           crm: account.crm,
+          isStudent: Boolean(account.isStudent),
           email: account.email,
         },
         message:
@@ -498,25 +534,32 @@ class AuthService {
     params: {
       name: string;
       crm: string;
+      isStudent?: boolean;
       email: string;
       password: string;
     },
     lang: AppLanguage = 'pt'
   ): RegisterResult {
     const name = params.name.trim();
-    const crm = params.crm.trim();
+    const isStudent = Boolean(params.isStudent);
+    const crm = isStudent ? '' : params.crm.trim();
     const email = params.email.trim().toLowerCase();
     const password = params.password;
 
-    if (!name || !crm || !email) {
+    if (!name || (!isStudent && !crm) || !email) {
       return {
         ok: false,
-        message:
-          lang === 'en'
-            ? 'Please fill in your full name, medical license (CRM), and email.'
+        message: isStudent
+          ? lang === 'en'
+            ? 'Please fill in your full name and email.'
             : lang === 'es'
-            ? 'Complete su nombre completo, registro profesional y correo electrónico.'
-            : 'Preencha seu nome completo, registro profissional (CRM) e e-mail.',
+            ? 'Complete su nombre completo y correo electrónico.'
+            : 'Preencha seu nome completo e e-mail.'
+          : lang === 'en'
+          ? 'Please fill in your full name, medical license (CRM), and email.'
+          : lang === 'es'
+          ? 'Complete su nombre completo, registro profesional y correo electrónico.'
+          : 'Preencha seu nome completo, registro profissional (CRM) e e-mail.',
       };
     }
 
@@ -563,9 +606,10 @@ class AuthService {
 
     const now = Date.now();
     const newAccount: PhysicianAccount = {
-      id: `doc-${now}`,
+      id: `${isStudent ? 'acad' : 'doc'}-${now}`,
       name,
       crm,
+      isStudent,
       email,
       password,
       trialEndsAt: new Date(now + TRIAL_DAYS * DAY_MS).toISOString(),

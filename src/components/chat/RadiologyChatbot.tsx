@@ -19,8 +19,11 @@ import {
   Copy,
   Check,
   ListChecks,
+  PenLine,
+  Camera,
 } from 'lucide-react';
 import { BrandLoader } from '../common/BrandLoader';
+import { CameraModal } from '../camera/CameraModal';
 
 async function resizeDataUrl(
   sourceDataUrl: string,
@@ -47,6 +50,18 @@ async function resizeDataUrl(
     img.onerror = () => resolve(sourceDataUrl);
     img.src = sourceDataUrl;
   });
+}
+
+function cleanChatMarkdown(text: string): string {
+  return text
+    .replace(/```[a-zA-Z]*\n?/g, '')
+    .replace(/```/g, '')
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
+    .replace(/^[ \t]*\*+[ \t]+/gm, '• ')
+    .replace(/\*{1,3}([^*\n]+)\*{1,3}/g, '$1')
+    .replace(/\*/g, '')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .trim();
 }
 
 interface RadiologyChatbotProps {
@@ -76,7 +91,7 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
   const locale = lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'pt-BR';
 
   const [input, setInput] = useState('');
-  const [modelMode, setModelMode] = useState<ChatModelMode>('reasoning');
+  const [modelMode, setModelMode] = useState<ChatModelMode>('fast');
   const [chatImageDataUrl, setChatImageDataUrl] = useState<string | null>(imageDataUrl || null);
   const [chatImageThumb, setChatImageThumb] = useState<string | null>(imageDataUrl || null);
   const [attachImage, setAttachImage] = useState<boolean>(!!imageDataUrl);
@@ -84,9 +99,11 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [showQuickPrompts, setShowQuickPrompts] = useState<boolean>(false);
+  const [isChatCameraOpen, setIsChatCameraOpen] = useState<boolean>(false);
 
   const threadEndRef = useRef<HTMLDivElement>(null);
   const fileUploadRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (imageDataUrl) {
@@ -128,6 +145,14 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
     setChatImageDataUrl(null);
     setChatImageThumb(null);
     setAttachImage(false);
+  };
+
+  const handleChatCameraCapture = async (capturedDataUrl: string) => {
+    const thumb = await resizeDataUrl(capturedDataUrl, 360, 0.78);
+    setChatImageDataUrl(capturedDataUrl);
+    setChatImageThumb(thumb);
+    setAttachImage(true);
+    setErrorMsg(null);
   };
 
   const handleSend = async (customPrompt?: string, overrideMode?: ChatModelMode) => {
@@ -218,14 +243,28 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
     }
   };
 
+  const handlePrefillBriefDescription = () => {
+    const prefix = t.chat.briefDescPrefill;
+    setInput(prefix);
+    setShowQuickPrompts(false);
+    setTimeout(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+        const len = prefix.length;
+        inputRef.current.setSelectionRange(len, len);
+      }
+    }, 0);
+  };
+
   const examLabel = exam?.specialty ? t.specialties[exam.specialty] : 'USG';
 
   return (
-    <aside
-      className="fixed inset-0 sm:inset-y-0 sm:left-auto sm:right-0 z-50 w-full sm:w-[440px] h-dvh bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col"
-      role="dialog"
-      aria-label={t.chat.title}
-    >
+    <>
+      <aside
+        className="fixed inset-0 sm:inset-y-0 sm:left-auto sm:right-0 z-50 w-full sm:w-[440px] h-dvh bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col"
+        role="dialog"
+        aria-label={t.chat.title}
+      >
       {/* Header */}
       <div className="pt-[calc(1.25rem+env(safe-area-inset-top))] sm:pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))] border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/80 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -271,17 +310,6 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
         </span>
         <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
           <button
-            onClick={() => setModelMode('reasoning')}
-            className={`px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
-              modelMode === 'reasoning'
-                ? 'bg-white dark:bg-slate-700 text-teal-900 dark:text-cyan-200 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-            }`}
-          >
-            <Brain className="w-3 h-3" />
-            <span>{t.chat.modeReasoning}</span>
-          </button>
-          <button
             onClick={() => setModelMode('fast')}
             className={`px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
               modelMode === 'fast'
@@ -292,14 +320,25 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
             <Zap className="w-3 h-3" />
             <span>{t.chat.modeFast}</span>
           </button>
+          <button
+            onClick={() => setModelMode('reasoning')}
+            className={`px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+              modelMode === 'reasoning'
+                ? 'bg-white dark:bg-slate-700 text-teal-900 dark:text-cyan-200 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <Brain className="w-3 h-3" />
+            <span>{t.chat.modeReasoning}</span>
+          </button>
         </div>
       </div>
 
       {/* Scrollable Thread */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50/50 dark:bg-slate-950/40">
+      <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50/50 dark:bg-slate-950/40 font-chat">
         {messages.length === 0 ? (
           <div className="space-y-4 py-2">
-            <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
               <span className="font-bold text-teal-800 dark:text-cyan-400 block mb-1">
                 {t.chat.welcomeTitle}
               </span>
@@ -314,11 +353,19 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
               <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
                 {t.chat.quickPromptsTitle}
               </span>
+              <button
+                type="button"
+                onClick={handlePrefillBriefDescription}
+                className="w-full text-left p-2.5 rounded-lg text-[13px] bg-cyan-50/70 hover:bg-cyan-100/70 dark:bg-cyan-950/40 dark:hover:bg-cyan-900/50 border border-cyan-200 dark:border-cyan-800/80 text-teal-900 dark:text-cyan-200 transition-colors flex items-center gap-2 font-medium"
+              >
+                <PenLine className="w-3.5 h-3.5 shrink-0 text-teal-700 dark:text-cyan-400" />
+                <span>{t.chat.briefDescQuickBtn}</span>
+              </button>
               {t.chat.quickPrompts.map((prompt, idx) => (
                 <button
                   key={idx}
                   onClick={() => handleSend(prompt)}
-                  className="w-full text-left p-2.5 rounded-lg text-xs bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 transition-colors"
+                  className="w-full text-left p-2.5 rounded-lg text-[13px] bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 transition-colors"
                 >
                   {prompt}
                 </button>
@@ -334,7 +381,7 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
               }`}
             >
               <div
-                className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap ${
+                className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-[13.5px] sm:text-sm leading-[1.6] tracking-[0.005em] whitespace-pre-wrap ${
                   msg.role === 'user'
                     ? 'bg-teal-800 text-white dark:bg-teal-700'
                     : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'
@@ -353,7 +400,7 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
                     <span>{t.chat.attachedImageTag}</span>
                   </div>
                 )}
-                {msg.text}
+                {cleanChatMarkdown(msg.text)}
               </div>
               <div className="mt-1 px-1 text-[10px] text-slate-400 font-mono tabular-nums flex items-center gap-1.5">
                 <span>{msg.role === 'user' ? t.chat.you : 'UltrAI Med'}</span>
@@ -364,7 +411,7 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
                     <span aria-hidden="true">·</span>
                     <button
                       type="button"
-                      onClick={() => handleCopyMessage(msg.id, msg.text)}
+                      onClick={() => handleCopyMessage(msg.id, cleanChatMarkdown(msg.text))}
                       className="inline-flex items-center gap-1 text-slate-400 hover:text-teal-700 dark:hover:text-cyan-400 transition-colors py-0.5 px-1 rounded"
                       title={t.chat.copyReply}
                       aria-label={t.chat.copyReply}
@@ -383,16 +430,13 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
                         </>
                       )}
                     </button>
-                    {msg.text.length > 220 && (
+                    {modelMode !== 'reasoning' && msg.text.length > 220 && (
                       <>
                         <span aria-hidden="true">·</span>
                         <button
                           type="button"
                           disabled={isSending}
-                          onClick={() => {
-                            setModelMode('fast');
-                            handleSend(t.chat.quickSummaryPrompt, 'fast');
-                          }}
+                          onClick={() => handleSend(t.chat.quickSummaryPrompt, 'fast')}
                           className="inline-flex items-center gap-1 text-slate-400 hover:text-teal-700 dark:hover:text-cyan-400 transition-colors py-0.5 px-1 rounded disabled:opacity-50"
                           title={t.chat.quickSummaryBtn}
                           aria-label={t.chat.quickSummaryBtn}
@@ -481,7 +525,7 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
         )}
 
         {messages.length > 0 && showQuickPrompts && (
-          <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1.5 max-h-44 overflow-y-auto">
+          <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1.5 max-h-48 overflow-y-auto font-chat">
             <div className="flex items-center justify-between px-1">
               <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                 {t.chat.quickPromptsTitle}
@@ -495,13 +539,22 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
+            <button
+              type="button"
+              disabled={isSending}
+              onClick={handlePrefillBriefDescription}
+              className="w-full text-left p-2 rounded-lg text-[12px] bg-cyan-50/70 hover:bg-cyan-100/70 dark:bg-cyan-950/40 dark:hover:bg-cyan-900/50 border border-cyan-200 dark:border-cyan-800/80 text-teal-900 dark:text-cyan-200 transition-colors flex items-center gap-1.5 font-medium disabled:opacity-50"
+            >
+              <PenLine className="w-3.5 h-3.5 shrink-0 text-teal-700 dark:text-cyan-400" />
+              <span>{t.chat.briefDescQuickBtn}</span>
+            </button>
             {t.chat.quickPrompts.map((prompt, idx) => (
               <button
                 key={idx}
                 type="button"
                 disabled={isSending}
                 onClick={() => handleSend(prompt)}
-                className="w-full text-left p-2 rounded-lg text-[11px] bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-300 transition-colors disabled:opacity-50"
+                className="w-full text-left p-2 rounded-lg text-[12px] bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-300 transition-colors disabled:opacity-50"
               >
                 {prompt}
               </button>
@@ -510,6 +563,16 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
         )}
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setIsChatCameraOpen(true)}
+            disabled={isSending}
+            className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors inline-flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Camera className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400" />
+            <span>{t.chat.takePhotoBtn}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => fileUploadRef.current?.click()}
@@ -539,12 +602,13 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
 
         <div className="flex items-end gap-2">
           <textarea
+            ref={inputRef}
             rows={2}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={t.chat.placeholder}
-            className="flex-1 text-xs sm:text-sm p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 resize-none"
+            className="flex-1 font-chat text-[13.5px] sm:text-sm p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 resize-none"
           />
           <button
             onClick={() => handleSend()}
@@ -558,5 +622,11 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
         </div>
       </div>
     </aside>
+    <CameraModal
+      isOpen={isChatCameraOpen}
+      onClose={() => setIsChatCameraOpen(false)}
+      onCapture={handleChatCameraCapture}
+    />
+  </>
   );
 };

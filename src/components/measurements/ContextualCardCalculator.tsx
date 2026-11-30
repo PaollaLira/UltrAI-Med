@@ -81,6 +81,8 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
 
   const defaultUnit: 'mm' | 'cm' =
     calculatorType === 'fetal_weight' ||
+    calculatorType === 'fetal_msd' ||
+    calculatorType === 'fetal_crl' ||
     calculatorType === 'thyroid' ||
     calculatorType === 'prostate'
       ? 'mm'
@@ -103,7 +105,17 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
   const [ac, setAc] = useState('');
   const [fl, setFl] = useState('');
 
+  // Additional fetal calculators: CRL dating, AFI 4 quadrants, CPR Doppler
+  const [crl, setCrl] = useState('');
+  const [q1, setQ1] = useState('');
+  const [q2, setQ2] = useState('');
+  const [q3, setQ3] = useState('');
+  const [q4, setQ4] = useState('');
+  const [mcaPi, setMcaPi] = useState('');
+  const [uaPi, setUaPi] = useState('');
+
   const toCm = (v: number) => (unit === 'mm' ? v / 10 : v);
+  const toMm = (v: number) => (unit === 'cm' ? v * 10 : v);
   const fmt = (n: number, dec = 1) =>
     lang === 'en'
       ? n.toFixed(dec)
@@ -120,6 +132,13 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
     setHc('');
     setAc('');
     setFl('');
+    setCrl('');
+    setQ1('');
+    setQ2('');
+    setQ3('');
+    setQ4('');
+    setMcaPi('');
+    setUaPi('');
   };
 
   const handleCopyText = async (text: string) => {
@@ -132,7 +151,11 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
     }
   };
 
-  const renderUnitHeader = (title: string, hasInputs: boolean) => (
+  const renderUnitHeader = (
+    title: string,
+    hasInputs: boolean,
+    showUnitToggle = true
+  ) => (
     <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
       <div className="flex items-center gap-1.5 text-xs font-bold text-teal-800 dark:text-cyan-300">
         <Scale className="w-3.5 h-3.5 shrink-0" />
@@ -145,30 +168,32 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
       </div>
 
       <div className="flex items-center gap-1.5">
-        <div className="inline-flex rounded-md bg-slate-200/80 dark:bg-slate-800 p-0.5 text-[11px] font-semibold">
-          <button
-            type="button"
-            onClick={() => setUnit('mm')}
-            className={`px-2 py-0.5 rounded transition-colors ${
-              unit === 'mm'
-                ? 'bg-white dark:bg-slate-700 text-teal-900 dark:text-cyan-300 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            mm
-          </button>
-          <button
-            type="button"
-            onClick={() => setUnit('cm')}
-            className={`px-2 py-0.5 rounded transition-colors ${
-              unit === 'cm'
-                ? 'bg-white dark:bg-slate-700 text-teal-900 dark:text-cyan-300 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            cm
-          </button>
-        </div>
+        {showUnitToggle && (
+          <div className="inline-flex rounded-md bg-slate-200/80 dark:bg-slate-800 p-0.5 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setUnit('mm')}
+              className={`px-2 py-0.5 rounded transition-colors ${
+                unit === 'mm'
+                  ? 'bg-white dark:bg-slate-700 text-teal-900 dark:text-cyan-300 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              mm
+            </button>
+            <button
+              type="button"
+              onClick={() => setUnit('cm')}
+              className={`px-2 py-0.5 rounded transition-colors ${
+                unit === 'cm'
+                  ? 'bg-white dark:bg-slate-700 text-teal-900 dark:text-cyan-300 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              cm
+            </button>
+          </div>
+        )}
 
         {hasInputs && (
           <button
@@ -238,6 +263,476 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
       </div>
     );
   };
+
+  // =========================================================================
+  // 0A. GESTATIONAL SAC MEAN DIAMETER (MSD) & ESTIMATED GA
+  // =========================================================================
+  if (calculatorType === 'fetal_msd') {
+    const v1 = parseNum(len1);
+    const v2 = parseNum(ap1);
+    const v3 = parseNum(tr1);
+    const hasAll = Boolean(v1 && v2 && v3);
+    const msdMm = hasAll ? (toMm(v1!) + toMm(v2!) + toMm(v3!)) / 3 : null;
+    const gaDays = msdMm !== null ? Math.round(msdMm + 30) : null;
+    const gaWeeks = gaDays !== null ? Math.floor(gaDays / 7) : null;
+    const gaRemDays = gaDays !== null ? gaDays % 7 : null;
+    const gaLabel =
+      gaWeeks !== null && gaRemDays !== null
+        ? `${gaWeeks}${lang === 'en' ? 'w' : 's'}${gaRemDays > 0 ? `${gaRemDays}d` : ''}`
+        : '';
+
+    const hasAny = Boolean(len1 || ap1 || tr1);
+    const summaryText =
+      msdMm !== null
+        ? `${tr('DMS do Saco Gestacional', 'Gestational Sac MSD', 'DMS del Saco Gestacional')}: ${fmt(msdMm)} mm · ${tr('IG aprox.', 'Est. GA', 'EG aprox.')} ${gaLabel}`
+        : '';
+
+    return (
+      <div className="mt-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3">
+        {renderUnitHeader(
+          tr(
+            'Calculadora de DMS & IG Inicial (Hellman)',
+            'MSD & Early GA Calculator (Hellman)',
+            'Calculadora de DMS y EG Inicial (Hellman)'
+          ),
+          hasAny
+        )}
+
+        <div className="grid grid-cols-3 gap-2">
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+              {tr('Diâmetro 1', 'Diameter 1', 'Diámetro 1')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={len1}
+              onChange={(e) => setLen1(e.target.value)}
+              placeholder={unit === 'mm' ? '14' : '1,4'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+              {tr('Diâmetro 2', 'Diameter 2', 'Diámetro 2')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={ap1}
+              onChange={(e) => setAp1(e.target.value)}
+              placeholder={unit === 'mm' ? '12' : '1,2'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+              {tr('Diâmetro 3', 'Diameter 3', 'Diámetro 3')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={tr1}
+              onChange={(e) => setTr1(e.target.value)}
+              placeholder={unit === 'mm' ? '11' : '1,1'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+        </div>
+
+        {msdMm !== null ? (
+          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70 space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  DMS: {fmt(msdMm)} mm{' '}
+                  <span className="text-xs font-semibold text-teal-700 dark:text-cyan-400 ml-1">
+                    · {tr('IG aprox.', 'Est. GA', 'EG aprox.')} {gaLabel}
+                  </span>
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {msdMm >= 25
+                    ? tr(
+                        'DMS ≥ 25 mm: embrião com BCE deve estar visível (critério SRU).',
+                        'MSD ≥ 25 mm: embryo with cardiac activity expected (SRU criteria).',
+                        'DMS ≥ 25 mm: embrión con LCF debe ser visible (criterios SRU).'
+                      )
+                    : msdMm >= 8
+                      ? tr(
+                          'DMS ≥ 8 mm: vesícula vitelínica esperada à via transvaginal.',
+                          'MSD ≥ 8 mm: yolk sac expected on transvaginal scan.',
+                          'DMS ≥ 8 mm: vesícula vitelina esperada por vía transvaginal.'
+                        )
+                      : tr(
+                          'Saco gestacional precoce (< 8 mm): acompanhar evolução.',
+                          'Early gestational sac (< 8 mm): follow interval growth.',
+                          'Saco gestacional temprano (< 8 mm): seguimiento evolutivo.'
+                        )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopyText(summaryText)}
+                className="px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1 shrink-0"
+              >
+                {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? tr('Copiado', 'Copied', 'Copiado') : tr('Copiar', 'Copy', 'Copiar')}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr(
+              'Informe os 3 diâmetros ortogonais internos do saco gestacional para calcular o DMS e a IG estimada.',
+              'Enter the 3 orthogonal inner diameters of the gestational sac to calculate MSD and estimated GA.',
+              'Ingrese los 3 diámetros internos ortogonales del saco gestacional para calcular DMS y EG estimada.'
+            )}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 0B. CRL FIRST-TRIMESTER DATING CALCULATOR (HADLOCK 1992)
+  // =========================================================================
+  if (calculatorType === 'fetal_crl') {
+    const vCrl = parseNum(crl);
+    const crlMm = vCrl !== null ? toMm(vCrl) : null;
+    const isValidCrl = crlMm !== null && crlMm >= 2 && crlMm <= 84;
+
+    let gaLabel = '';
+    let eddLabel = '';
+    if (isValidCrl && crlMm !== null) {
+      const c = crlMm / 10;
+      const gaWeeksFloat = Math.exp(
+        1.684969 +
+          0.315646 * c -
+          0.049306 * c * c +
+          0.004057 * c * c * c -
+          0.000120456 * c * c * c * c
+      );
+      const totalDays = Math.round(gaWeeksFloat * 7);
+      const w = Math.floor(totalDays / 7);
+      const d = totalDays % 7;
+      gaLabel = `${w}${lang === 'en' ? 'w' : 's'}${d > 0 ? `${d}d` : ''}`;
+      const eddDate = new Date(Date.now() + (280 - totalDays) * 86_400_000);
+      const locale = lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'pt-BR';
+      eddLabel = eddDate.toLocaleDateString(locale);
+    }
+
+    const summaryText = isValidCrl
+      ? `${tr('Datação por CCN', 'CRL Dating', 'Datación por LCC')} (${fmt(crlMm!)} mm): IG ${gaLabel} · ${tr('DPP', 'EDD', 'FPP')} ${eddLabel}`
+      : '';
+
+    return (
+      <div className="mt-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3">
+        {renderUnitHeader(
+          tr(
+            'Calculadora de Datação por CCN (Hadlock)',
+            'CRL Gestational Age & EDD Calculator',
+            'Calculadora de Edad Gestacional por LCC'
+          ),
+          Boolean(crl)
+        )}
+
+        <div className="max-w-xs">
+          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+            {tr('CCN / CRL medido', 'Measured CRL', 'LCC medido')} ({unit})
+          </label>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={crl}
+            onChange={(e) => setCrl(e.target.value)}
+            placeholder={unit === 'mm' ? '45' : '4,5'}
+            className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+          />
+        </div>
+
+        {isValidCrl ? (
+          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70 space-y-1">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {tr('IG estimada:', 'Estimated GA:', 'EG estimada:')}{' '}
+                  <span className="text-teal-700 dark:text-cyan-400">{gaLabel}</span>
+                </p>
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {tr('DPP (a partir de hoje):', 'EDD (from today):', 'FPP (desde hoy):')}{' '}
+                  <strong>{eddLabel}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopyText(summaryText)}
+                className="px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1 shrink-0"
+              >
+                {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? tr('Copiado', 'Copied', 'Copiado') : tr('Copiar', 'Copy', 'Copiar')}</span>
+              </button>
+            </div>
+          </div>
+        ) : crlMm !== null ? (
+          <p className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+            {tr(
+              'A fórmula de datação por CCN é validada para valores entre 2 e 84 mm (5s5d a 14s0d).',
+              'CRL dating is validated for values between 2 and 84 mm (5w5d to 14w0d).',
+              'La fórmula por LCC está validada entre 2 y 84 mm (5s5d a 14s0d).'
+            )}
+          </p>
+        ) : (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr(
+              'Digite o CCN (2 a 84 mm) para obter a Idade Gestacional e a Data Provável do Parto.',
+              'Enter CRL (2–84 mm) to calculate Gestational Age and Estimated Due Date.',
+              'Ingrese el LCC (2–84 mm) para calcular la Edad Gestacional y Fecha Probable de Parto.'
+            )}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 0C. AMNIOTIC FLUID INDEX (AFI - 4 QUADRANTS)
+  // =========================================================================
+  if (calculatorType === 'fetal_afi') {
+    const v1 = parseNum(q1);
+    const v2 = parseNum(q2);
+    const v3 = parseNum(q3);
+    const v4 = parseNum(q4);
+    const hasAll = Boolean(v1 && v2 && v3 && v4);
+    const afiCm = hasAll ? toCm(v1!) + toCm(v2!) + toCm(v3!) + toCm(v4!) : null;
+    const hasAny = Boolean(q1 || q2 || q3 || q4);
+
+    const afiStatus =
+      afiCm === null
+        ? null
+        : afiCm < 5.0
+          ? {
+              tone: 'text-rose-600 dark:text-rose-400',
+              label: tr(
+                'Oligoidrâmnio (ILA < 5,0 cm)',
+                'Oligohydramnios (AFI < 5.0 cm)',
+                'Oligohidramnios (ILA < 5,0 cm)'
+              ),
+            }
+          : afiCm < 8.0
+            ? {
+                tone: 'text-amber-600 dark:text-amber-400',
+                label: tr(
+                  'Líquido amniótico limítrofe / reduzido (5,0–7,9 cm)',
+                  'Borderline / low-normal AFI (5.0–7.9 cm)',
+                  'Líquido amniótico limítrofe / reducido (5,0–7,9 cm)'
+                ),
+              }
+            : afiCm <= 24.0
+              ? {
+                  tone: 'text-emerald-600 dark:text-emerald-400',
+                  label: tr(
+                    afiCm > 18.0
+                      ? 'Normal alto / limítrofe superior (18,1–24,0 cm)'
+                      : 'Volume amniótico normal (8,0–18,0 cm)',
+                    afiCm > 18.0
+                      ? 'High-normal / borderline elevated (18.1–24.0 cm)'
+                      : 'Normal amniotic fluid volume (8.0–18.0 cm)',
+                    afiCm > 18.0
+                      ? 'Normal alto / limítrofe superior (18,1–24,0 cm)'
+                      : 'Volumen amniótico normal (8,0–18,0 cm)'
+                  ),
+                }
+              : {
+                  tone: 'text-rose-600 dark:text-rose-400',
+                  label: tr(
+                    'Polidrâmnio (ILA > 24,0 cm)',
+                    'Polyhydramnios (AFI > 24.0 cm)',
+                    'Polihidramnios (ILA > 24,0 cm)'
+                  ),
+                };
+
+    const summaryText =
+      afiCm !== null && afiStatus
+        ? `ILA: ${fmt(afiCm)} cm (${afiStatus.label})`
+        : '';
+
+    return (
+      <div className="mt-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3">
+        {renderUnitHeader(
+          tr(
+            'Calculadora de ILA (4 Quadrantes)',
+            'AFI 4-Quadrant Calculator',
+            'Calculadora de ILA (4 Cuadrantes)'
+          ),
+          hasAny
+        )}
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {[
+            { label: tr('QSD (Q1)', 'RUQ (Q1)', 'CSD (C1)'), val: q1, set: setQ1 },
+            { label: tr('QSE (Q2)', 'LUQ (Q2)', 'CSI (C2)'), val: q2, set: setQ2 },
+            { label: tr('QID (Q3)', 'RLQ (Q3)', 'CID (C3)'), val: q3, set: setQ3 },
+            { label: tr('QIE (Q4)', 'LLQ (Q4)', 'CII (C4)'), val: q4, set: setQ4 },
+          ].map((slot) => (
+            <div key={slot.label}>
+              <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                {slot.label} ({unit})
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={slot.val}
+                onChange={(e) => slot.set(e.target.value)}
+                placeholder={unit === 'mm' ? '35' : '3,5'}
+                className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+              />
+            </div>
+          ))}
+        </div>
+
+        {afiCm !== null && afiStatus ? (
+          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70 space-y-1">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  ILA: {fmt(afiCm)} cm
+                </p>
+                <p className={`text-xs font-semibold ${afiStatus.tone}`}>
+                  {afiStatus.label}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopyText(summaryText)}
+                className="px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1 shrink-0"
+              >
+                {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? tr('Copiado', 'Copied', 'Copiado') : tr('Copiar', 'Copy', 'Copiar')}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr(
+              'Informe os 4 bolsões verticais livres de cordão/partes fetais para somar o ILA.',
+              'Enter all 4 cord-free vertical fluid pockets to calculate total AFI.',
+              'Ingrese los 4 bolsillos verticales libres de cordón para sumar el ILA.'
+            )}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 0D. CEREBROPLACENTAL RATIO (CPR = MCA PI / UA PI)
+  // =========================================================================
+  if (calculatorType === 'fetal_cpr') {
+    const vMca = parseNum(mcaPi);
+    const vUa = parseNum(uaPi);
+    const cpr = vMca !== null && vUa !== null ? vMca / vUa : null;
+    const isCentralized = cpr !== null && cpr < 1.0;
+    const hasAny = Boolean(mcaPi || uaPi);
+
+    const summaryText =
+      cpr !== null
+        ? `${tr('Relação Cérebro-Placentária (RCP)', 'Cerebroplacental Ratio (CPR)', 'Índice Cerebroplacentario (RCP)')}: ${fmt(cpr, 2)} (${
+            isCentralized
+              ? tr('Centralização fetal < 1,0', 'Brain-sparing redistribution < 1.0', 'Redistribución fetal < 1,0')
+              : tr('Normal ≥ 1,0', 'Normal ≥ 1.0', 'Normal ≥ 1,0')
+          })`
+        : '';
+
+    return (
+      <div className="mt-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3">
+        {renderUnitHeader(
+          tr(
+            'Calculadora da Relação Cérebro-Placentária (RCP)',
+            'Cerebroplacental Ratio (CPR) Calculator',
+            'Calculadora del Índice Cerebroplacentario (RCP)'
+          ),
+          hasAny,
+          false
+        )}
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+              {tr('IP Art. Cerebral Média (ACM)', 'MCA PI', 'IP Art. Cerebral Media (ACM)')}
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={mcaPi}
+              onChange={(e) => setMcaPi(e.target.value)}
+              placeholder="1,60"
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+              {tr('IP Art. Umbilical (AU)', 'Umbilical Artery PI', 'IP Art. Umbilical (AU)')}
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={uaPi}
+              onChange={(e) => setUaPi(e.target.value)}
+              placeholder="0,95"
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+        </div>
+
+        {cpr !== null ? (
+          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70 space-y-1">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  RCP: {fmt(cpr, 2)}
+                </p>
+                <p
+                  className={`text-xs font-semibold ${
+                    isCentralized
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {isCentralized
+                    ? tr(
+                        'Abaixo de 1,0 — Sugestivo de centralização hemodinâmica fetal',
+                        'Below 1.0 — Suggests fetal brain-sparing redistribution',
+                        'Menor de 1,0 — Sugestivo de redistribución hemodinámica fetal'
+                      )
+                    : tr(
+                        'Normal (RCP ≥ 1,0)',
+                        'Normal (CPR ≥ 1.0)',
+                        'Normal (RCP ≥ 1,0)'
+                      )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopyText(summaryText)}
+                className="px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1 shrink-0"
+              >
+                {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? tr('Copiado', 'Copied', 'Copiado') : tr('Copiar', 'Copy', 'Copiar')}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr(
+              'Informe o IP da ACM e o IP da Artéria Umbilical para calcular RCP = IP ACM / IP AU.',
+              'Enter MCA PI and Umbilical Artery PI to calculate CPR = MCA PI / UA PI.',
+              'Ingrese el IP de la ACM y de la Arteria Umbilical para calcular RCP = IP ACM / IP AU.'
+            )}
+          </p>
+        )}
+      </div>
+    );
+  }
 
   // =========================================================================
   // 1. FETAL WEIGHT CALCULATOR (HADLOCK IV / III / II)

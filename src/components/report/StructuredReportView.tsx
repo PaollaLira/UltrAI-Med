@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { StandardizedRadiologyReport } from '../../types/report';
 import { Patient } from '../../types/patient';
+import { AuthSession } from '../../types/auth';
 import { PdfReportService } from '../../services/pdfReportService';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
@@ -13,11 +14,14 @@ import {
   Edit3,
   Save,
   CheckCircle2,
+  Lock,
+  GraduationCap,
 } from 'lucide-react';
 
 interface StructuredReportViewProps {
   report: StandardizedRadiologyReport;
   patient: Patient;
+  session?: AuthSession | null;
   imageDataUrl?: string | null;
   onUpdateReport?: (updated: StandardizedRadiologyReport) => void;
   justGenerated?: boolean;
@@ -26,6 +30,7 @@ interface StructuredReportViewProps {
 export const StructuredReportView: React.FC<StructuredReportViewProps> = ({
   report,
   patient,
+  session,
   imageDataUrl,
   onUpdateReport,
   justGenerated = false,
@@ -40,30 +45,22 @@ export const StructuredReportView: React.FC<StructuredReportViewProps> = ({
       ? 'Matrícula / Col. 123456'
       : 'CRM/UF 123456';
 
+  const isStudentAccount = session ? Boolean(session.isStudent) : Boolean(report.isStudent);
+  const physicianName =
+    session?.name || report.radiologistName || t.report.defaultPhysician;
+  const physicianCRM = isStudentAccount
+    ? ''
+    : session?.crm || report.crm || defaultLicense;
+
   const [copied, setCopied] = useState<boolean>(false);
   const [pdfExported, setPdfExported] = useState<boolean>(false);
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [editableReport, setEditableReport] = useState<StandardizedRadiologyReport>(report);
-  const [physicianCRM, setPhysicianCRM] = useState<string>(report.crm || defaultLicense);
-  const [physicianName, setPhysicianName] = useState<string>(
-    report.radiologistName || t.report.defaultPhysician
-  );
 
   useEffect(() => {
     setEditableReport(report);
-    setPhysicianCRM(report.crm || defaultLicense);
-    setPhysicianName(report.radiologistName || t.report.defaultPhysician);
     setIsEditing(false);
-  }, [report, defaultLicense, t.report.defaultPhysician]);
-
-  useEffect(() => {
-    if (!report.radiologistName) {
-      setPhysicianName(t.report.defaultPhysician);
-    }
-    if (!report.crm) {
-      setPhysicianCRM(defaultLicense);
-    }
-  }, [lang, report.radiologistName, report.crm, t.report.defaultPhysician, defaultLicense]);
+  }, [report]);
 
   const currentReport = isEditing ? editableReport : report;
 
@@ -91,6 +88,10 @@ export const StructuredReportView: React.FC<StructuredReportViewProps> = ({
     const patientFallback =
       lang === 'en' ? 'Not specified' : lang === 'es' ? 'No especificado' : 'Não informado';
 
+    const signatureCopyLine = isStudentAccount
+      ? `${physicianName} — ${t.report.studentRoleLabel}\n${t.report.studentObservation}`
+      : `${physicianName} - ${physicianCRM}`;
+
     const textToCopy =
       lang === 'en'
         ? `
@@ -104,8 +105,6 @@ DATE: ${new Date(currentReport.createdAt).toLocaleDateString('en-US')}
 1. TECHNIQUE AND EXAM PROTOCOL:
 - Exam: ${currentReport.technique.protocolName}
 - Transducer: ${currentReport.technique.transducerType}
-- Acoustic Windows: ${currentReport.technique.acousticWindows}
-- Preparation: ${currentReport.technique.patientPreparation}
 
 2. DETAILED RADIOLOGICAL FINDINGS:
 ${currentReport.findings.map((f) => `• ${f.region}: ${f.description}${f.measurements ? ` (${f.measurements})` : ''}`).join('\n')}
@@ -116,7 +115,7 @@ ${currentReport.diagnosticImpression.classificationScore ? `- Standardized Score
 ${currentReport.medicalLiterature.length > 0 ? `4. MEDICAL REFERENCES:\n${currentReport.medicalLiterature.map((l) => `• ${l.guidelineOrStudy} (${l.organizationOrJournal}, ${l.year}): ${l.summaryOfEvidence}`).join('\n')}\n` : ''}
 ------------------------------------------------------
 SIGNATURE:
-${physicianName} - ${physicianCRM}
+${signatureCopyLine}
 Report issued with UltrAI Med decision support (International Ultrasound Guidelines).
       `.trim()
         : lang === 'es'
@@ -131,8 +130,6 @@ FECHA: ${new Date(currentReport.createdAt).toLocaleDateString('es-ES')}
 1. TÉCNICA Y PROTOCOLO DEL ESTUDIO:
 - Estudio: ${currentReport.technique.protocolName}
 - Transductor: ${currentReport.technique.transducerType}
-- Ventanas Acústicas: ${currentReport.technique.acousticWindows}
-- Preparación: ${currentReport.technique.patientPreparation}
 
 2. HALLAZGOS RADIOLÓGICOS DETALLADOS:
 ${currentReport.findings.map((f) => `• ${f.region}: ${f.description}${f.measurements ? ` (${f.measurements})` : ''}`).join('\n')}
@@ -143,7 +140,7 @@ ${currentReport.diagnosticImpression.classificationScore ? `- Clasificación / E
 ${currentReport.medicalLiterature.length > 0 ? `4. REFERENCIAS MÉDICAS:\n${currentReport.medicalLiterature.map((l) => `• ${l.guidelineOrStudy} (${l.organizationOrJournal}, ${l.year}): ${l.summaryOfEvidence}`).join('\n')}\n` : ''}
 ------------------------------------------------------
 FIRMA:
-${physicianName} - ${physicianCRM}
+${signatureCopyLine}
 Informe emitido con apoyo de UltrAI Med (Guías Internacionales de Ultrasonografía).
       `.trim()
         : `
@@ -157,8 +154,6 @@ DATA: ${new Date(currentReport.createdAt).toLocaleDateString('pt-BR')}
 1. TÉCNICA E PROTOCOLO:
 - Exame: ${currentReport.technique.protocolName}
 - Transdutor: ${currentReport.technique.transducerType}
-- Janelas Acústicas: ${currentReport.technique.acousticWindows}
-- Preparo: ${currentReport.technique.patientPreparation}
 
 2. ACHADOS RADIOLÓGICOS DETALHADOS:
 ${currentReport.findings.map((f) => `• ${f.region}: ${f.description}${f.measurements ? ` (${f.measurements})` : ''}`).join('\n')}
@@ -169,7 +164,7 @@ ${currentReport.diagnosticImpression.classificationScore ? `- Classificação / 
 ${currentReport.medicalLiterature.length > 0 ? `4. REFERÊNCIAS MÉDICAS:\n${currentReport.medicalLiterature.map((l) => `• ${l.guidelineOrStudy} (${l.organizationOrJournal}, ${l.year}): ${l.summaryOfEvidence}`).join('\n')}\n` : ''}
 ------------------------------------------------------
 ASSINATURA:
-${physicianName} - ${physicianCRM}
+${signatureCopyLine}
 Laudo emitido com suporte do UltrAI Med (Diretrizes Internacionais de Ultrassonografia).
       `.trim();
 
@@ -183,12 +178,14 @@ Laudo emitido com suporte do UltrAI Med (Diretrizes Internacionais de Ultrassono
       ...currentReport,
       radiologistName: physicianName,
       crm: physicianCRM,
+      isStudent: isStudentAccount,
     };
     await PdfReportService.exportReportToPdf({
       report: reportForPdf,
       patient,
       physicianName,
       physicianCRM,
+      isStudent: isStudentAccount,
       imageDataUrl,
       lang,
     });
@@ -201,6 +198,7 @@ Laudo emitido com suporte do UltrAI Med (Diretrizes Internacionais de Ultrassono
       ...editableReport,
       radiologistName: physicianName,
       crm: physicianCRM,
+      isStudent: isStudentAccount,
     };
     if (onUpdateReport) {
       onUpdateReport(updated);
@@ -391,8 +389,6 @@ Laudo emitido com suporte do UltrAI Med (Diretrizes Internacionais de Ultrassono
           <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-lg border border-slate-100 dark:border-slate-800 space-y-1 text-xs leading-relaxed">
             <p><strong>{t.report.examPerformed}:</strong> {currentReport.technique.protocolName}</p>
             <p><strong>{t.report.transducer}:</strong> {currentReport.technique.transducerType}</p>
-            <p><strong>{t.report.acousticWindows}:</strong> {currentReport.technique.acousticWindows}</p>
-            <p><strong>{t.report.patientPrep}:</strong> {currentReport.technique.patientPreparation}</p>
             {currentReport.technique.technicalLimitations && (
               <p className="text-slate-500 dark:text-slate-400">
                 <strong>{t.report.techLimits}:</strong> {currentReport.technique.technicalLimitations}
@@ -533,27 +529,37 @@ Laudo emitido com suporte do UltrAI Med (Diretrizes Internacionais de Ultrassono
           </div>
         )}
 
-        {/* Attending Radiologist Signature */}
-        <div className="pt-6 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
+        {/* Locked Emitter Signature (Physician CRM or Medical Student) */}
+        <div className="pt-6 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1.5 max-w-md">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-teal-700 dark:text-cyan-400" />
-              <input
-                type="text"
-                value={physicianName}
-                onChange={(e) => setPhysicianName(e.target.value)}
-                className="font-bold text-slate-900 dark:text-slate-100 bg-transparent border-b border-dashed border-slate-300 dark:border-slate-600 focus:outline-none focus:border-cyan-500 text-xs sm:text-sm"
-              />
+              <CheckCircle2 className="w-4 h-4 text-teal-700 dark:text-cyan-400 shrink-0" />
+              <span className="font-bold text-slate-900 dark:text-slate-100 text-xs sm:text-sm">
+                {physicianName}
+              </span>
+              <Lock className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
             </div>
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <span>{t.report.license}:</span>
-              <input
-                type="text"
-                value={physicianCRM}
-                onChange={(e) => setPhysicianCRM(e.target.value)}
-                className="font-mono bg-transparent border-b border-dashed border-slate-300 dark:border-slate-600 focus:outline-none focus:border-cyan-500 text-xs w-36"
-              />
-            </div>
+
+            {isStudentAccount ? (
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800 text-teal-900 dark:text-cyan-300 text-xs font-semibold">
+                  <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t.report.studentRoleLabel}</span>
+                  <Lock className="w-3 h-3 opacity-70 shrink-0" aria-hidden="true" />
+                </div>
+                <p className="text-[11px] leading-snug text-amber-800 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 rounded-lg px-2.5 py-1.5">
+                  {t.report.studentObservation}
+                </p>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                <span>{t.report.license}:</span>
+                <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                  {physicianCRM}
+                </span>
+                <Lock className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
+              </div>
+            )}
           </div>
 
           <div className="text-right text-[11px] text-slate-400">

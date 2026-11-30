@@ -43,17 +43,23 @@ class AiRadiologyEngine {
     if (!response.ok || !data.report) {
       throw new Error(
         data.error ||
-          (response.status === 503
+          (response.status === 429
             ? lang === 'en'
-              ? 'The AI service is temporarily experiencing high demand. Please wait a few seconds and try again.'
+              ? 'Daily Free Tier API quota reached. Selecting a billing-enabled API key in Settings > Secrets increases your quota.'
               : lang === 'es'
-              ? 'El servicio de IA tiene alta demanda temporalmente. Espere unos segundos e inténtelo de nuevo.'
-              : 'O serviço de IA está temporariamente com alta demanda. Aguarde alguns segundos e tente novamente.'
-            : lang === 'en'
-              ? 'Failed to process clinical ultrasound analysis with AI.'
-              : lang === 'es'
-              ? 'Error al procesar el análisis ecográfico con la IA.'
-              : 'Erro ao processar análise ecográfica com a IA.')
+              ? 'Se alcanzó la cuota diaria del nivel gratuito de la API. Seleccionar una clave con facturación activa en Settings > Secrets amplía el límite.'
+              : 'Cota diária gratuita da API Gemini atingida. Selecionar uma chave com faturamento ativo em Settings > Secrets amplia o limite de requisições.'
+            : response.status === 503
+              ? lang === 'en'
+                ? 'The AI service is temporarily experiencing high demand. Please wait a few seconds and try again.'
+                : lang === 'es'
+                ? 'El servicio de IA tiene alta demanda temporalmente. Espere unos segundos e inténtelo de nuevo.'
+                : 'O serviço de IA está temporariamente com alta demanda. Aguarde alguns segundos e tente novamente.'
+              : lang === 'en'
+                ? 'Failed to process clinical ultrasound analysis with AI.'
+                : lang === 'es'
+                ? 'Error al procesar el análisis ecográfico con la IA.'
+                : 'Erro ao processar análise ecográfica com a IA.')
       );
     }
 

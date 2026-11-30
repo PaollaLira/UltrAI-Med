@@ -4,6 +4,7 @@ import { PdfReportService } from '../../services/pdfReportService';
 import { Patient } from '../../types/patient';
 import { UltrasoundExam } from '../../types/ultrasound';
 import { StandardizedRadiologyReport } from '../../types/report';
+import { AuthSession } from '../../types/auth';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
   Database,
@@ -27,6 +28,7 @@ interface DataManagementModalProps {
   activeExam?: UltrasoundExam;
   activeReport?: StandardizedRadiologyReport | null;
   activeImageDataUrl?: string | null;
+  session?: AuthSession | null;
 }
 
 export const DataManagementModal: React.FC<DataManagementModalProps> = ({
@@ -39,6 +41,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
   activeExam,
   activeReport,
   activeImageDataUrl,
+  session,
 }) => {
   const { lang, t } = useLanguage();
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -57,17 +60,25 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
       return;
     }
 
+    const isStudentAccount = session
+      ? Boolean(session.isStudent)
+      : Boolean(activeReport.isStudent);
+
     await PdfReportService.exportReportToPdf({
       report: activeReport,
       patient: activePatient,
-      physicianName: activeReport.radiologistName || t.report.defaultPhysician,
-      physicianCRM:
-        activeReport.crm ||
-        (lang === 'en'
-          ? 'MD / License 123456'
-          : lang === 'es'
-            ? 'Matrícula / Col. 123456'
-            : 'CRM/UF 123456'),
+      physicianName:
+        session?.name || activeReport.radiologistName || t.report.defaultPhysician,
+      physicianCRM: isStudentAccount
+        ? ''
+        : session?.crm ||
+          activeReport.crm ||
+          (lang === 'en'
+            ? 'MD / License 123456'
+            : lang === 'es'
+              ? 'Matrícula / Col. 123456'
+              : 'CRM/UF 123456'),
+      isStudent: isStudentAccount,
       imageDataUrl: activeImageDataUrl || activeExam?.capturedImageUrl,
       lang,
     });

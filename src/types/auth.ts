@@ -6,6 +6,7 @@ export interface PhysicianAccount {
   id: string;
   name: string;
   crm: string;
+  isStudent?: boolean;
   email: string;
   password: string; // Armazenado localmente apenas na fase protótipo sem backend
   trialEndsAt: string;
@@ -17,6 +18,7 @@ export interface AuthSession {
   accountId: string;
   name: string;
   crm: string;
+  isStudent?: boolean;
   email: string;
   subscriptionStatus: SubscriptionStatus;
   daysRemaining: number;
@@ -26,6 +28,7 @@ export interface ExpiredAccountPreview {
   id: string;
   name: string;
   crm: string;
+  isStudent?: boolean;
   email: string;
 }
 

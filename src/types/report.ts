@@ -19,8 +19,6 @@ export interface StandardizedRadiologyReport {
   technique: {
     protocolName: string;
     transducerType: string;
-    acousticWindows: string;
-    patientPreparation: string;
     technicalLimitations?: string;
   };
 
@@ -38,7 +36,8 @@ export interface StandardizedRadiologyReport {
   // 4. REFERÊNCIAS MÉDICAS RESUMIDAS
   medicalLiterature: MedicalCitation[];
 
-  // Assinatura médica do radiologista
+  // Assinatura do emissor do laudo
   radiologistName?: string;
   crm?: string;
+  isStudent?: boolean;
 }

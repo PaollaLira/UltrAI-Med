@@ -17,7 +17,11 @@ export type CalculatorType =
   | 'prostate'
   | 'bladder'
   | 'spleen'
-  | 'fetal_weight';
+  | 'fetal_weight'
+  | 'fetal_msd'
+  | 'fetal_crl'
+  | 'fetal_afi'
+  | 'fetal_cpr';
 
 interface LocalizedText {
   pt: string;
@@ -97,6 +101,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
       es: '4,5s: 2–3 mm · 6s: 10–15 mm · 8s: 24–28 mm',
     },
     unit: 'mm',
+    calculatorType: 'fetal_msd',
     clinicalNote: {
       pt: 'Crescimento esperado ~1,0–1,2 mm/dia. Vesícula vitelínica visível com DMS ≥ 8–10 mm e embrião com DMS ≥ 25 mm.',
       en: 'Expected growth ~1.0–1.2 mm/day. Yolk sac expected at MSD ≥ 8–10 mm and embryo at MSD ≥ 25 mm.',
@@ -149,6 +154,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     unit: 'mm',
     minVal: 2.0,
     maxVal: 84.0,
+    calculatorType: 'fetal_crl',
     clinicalNote: {
       pt: 'Parâmetro mais preciso para datação da idade gestacional no 1º trimestre (erro ± 3–5 dias).',
       en: 'Most accurate parameter for 1st trimester gestational age dating (± 3–5 days).',
@@ -615,6 +621,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     unit: 'cm',
     minVal: 5.0,
     maxVal: 24.0,
+    calculatorType: 'fetal_afi',
     clinicalNote: {
       pt: 'Oligoidrâmnio: ILA < 5 cm ou MBV < 2 cm. Polidrâmnio: ILA > 24–25 cm ou MBV > 8 cm.',
       en: 'Oligohydramnios: AFI < 5 cm or SDP < 2 cm. Polyhydramnios: AFI > 24–25 cm or SDP > 8 cm.',
@@ -643,6 +650,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     unit: 'IP',
     minVal: 0.5,
     maxVal: 1.35,
+    calculatorType: 'fetal_cpr',
     clinicalNote: {
       pt: 'Relação cérebro-placentária (RCP) < 1,0 indica centralização hemodinâmica fetal.',
       en: 'Cerebroplacental ratio (CPR) < 1.0 indicates fetal brain-sparing redistribution.',

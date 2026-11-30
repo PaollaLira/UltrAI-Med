@@ -147,18 +147,21 @@ export const MeasurementsReferenceView: React.FC = () => {
     const category = item.category[lang];
     const note = item.clinicalNote[lang];
 
-    const calcButtonLabel =
-      item.calculatorType === 'fetal_weight'
-        ? isCalcOpen
-          ? tr('Ocultar calculadora', 'Hide calculator', 'Ocultar calculadora')
-          : tr('Calcular peso fetal (Hadlock)', 'Calculate fetal weight (Hadlock)', 'Calcular peso fetal (Hadlock)')
-        : item.calculatorType === 'spleen'
-          ? isCalcOpen
-            ? tr('Ocultar calculadora', 'Hide calculator', 'Ocultar calculadora')
-            : tr('Calcular índice esplênico & volume', 'Calculate splenic index & volume', 'Calcular índice esplénico y volumen')
-          : isCalcOpen
-            ? tr('Ocultar calculadora', 'Hide calculator', 'Ocultar calculadora')
-            : tr('Calcular volume / peso', 'Calculate volume / weight', 'Calcular volumen / peso');
+    const calcButtonLabel = isCalcOpen
+      ? tr('Ocultar calculadora', 'Hide calculator', 'Ocultar calculadora')
+      : item.calculatorType === 'fetal_weight'
+        ? tr('Calcular peso fetal (Hadlock)', 'Calculate fetal weight (Hadlock)', 'Calcular peso fetal (Hadlock)')
+        : item.calculatorType === 'fetal_msd'
+          ? tr('Calcular DMS & IG inicial', 'Calculate MSD & early GA', 'Calcular DMS y EG inicial')
+          : item.calculatorType === 'fetal_crl'
+            ? tr('Calcular IG & DPP (CCN)', 'Calculate GA & EDD (CRL)', 'Calcular EG y FPP (LCC)')
+            : item.calculatorType === 'fetal_afi'
+              ? tr('Calcular ILA (4 quadrantes)', 'Calculate AFI (4 quadrants)', 'Calcular ILA (4 cuadrantes)')
+              : item.calculatorType === 'fetal_cpr'
+                ? tr('Calcular RCP (ACM / AU)', 'Calculate CPR (MCA / UA)', 'Calcular RCP (ACM / AU)')
+                : item.calculatorType === 'spleen'
+                  ? tr('Calcular índice esplênico & volume', 'Calculate splenic index & volume', 'Calcular índice esplénico y volumen')
+                  : tr('Calcular volume / peso', 'Calculate volume / weight', 'Calcular volumen / peso');
 
     return (
       <div
@@ -383,6 +386,7 @@ export const MeasurementsReferenceView: React.FC = () => {
             onClick={() => {
               setSelectedGroup('fetal');
               setActiveCheckerId(null);
+              setActiveCalculatorId(null);
             }}
             className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors ${
               selectedGroup === 'fetal'
@@ -399,6 +403,7 @@ export const MeasurementsReferenceView: React.FC = () => {
             onClick={() => {
               setSelectedGroup('pediatric');
               setActiveCheckerId(null);
+              setActiveCalculatorId(null);
             }}
             className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors ${
               selectedGroup === 'pediatric'
@@ -415,6 +420,7 @@ export const MeasurementsReferenceView: React.FC = () => {
             onClick={() => {
               setSelectedGroup('adult');
               setActiveCheckerId(null);
+              setActiveCalculatorId(null);
             }}
             className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors ${
               selectedGroup === 'adult'
@@ -467,7 +473,7 @@ export const MeasurementsReferenceView: React.FC = () => {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
               {filteredFetal.map(renderMeasurementCard)}
             </div>
           )}
@@ -794,7 +800,7 @@ export const MeasurementsReferenceView: React.FC = () => {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
               {filteredAdult.map(renderMeasurementCard)}
             </div>
           )}
