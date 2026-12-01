@@ -198,6 +198,8 @@ export const TRANSLATIONS = {
       quickSummaryBtn: 'Resumo rápido',
       quickSummaryPrompt:
         'Resuma a resposta anterior em até 3 tópicos curtos e diretos, mantendo exatamente as mesmas conclusões clínicas.',
+      aiDisclaimer:
+        'Lembrete: este chat utiliza inteligência artificial e pode conter erros. Toda informação ou conduta deve ser confirmada por médico especialista.',
     },
     camera: {
       title: 'Captura de Monitor / Papel Térmico',
@@ -237,10 +239,17 @@ export const TRANSLATIONS = {
       installBtn: 'Instalar App',
       installShort: 'App',
       installTitle: 'Instalar UltrAI Med na tela inicial',
+      installProminentBtn: 'Baixar / Instalar Aplicativo',
+      installProminentHint: 'Instale no celular ou computador para abrir direto da tela inicial',
       iosTitle: 'Instalar no iPhone / iPad',
       iosStep1: 'Toque no botão Compartilhar na barra do Safari.',
       iosStep2: 'Role para baixo e toque em Adicionar à Tela de Início.',
       iosClose: 'Entendi',
+      genericTitle: 'Como instalar no celular',
+      genericStep1:
+        'Toque no menu (⋮) do navegador no canto superior direito e selecione "Instalar aplicativo" ou "Adicionar à tela inicial".',
+      genericStep2:
+        'No computador, clique no ícone de instalar na barra de endereços.',
       offlineMsg: 'Modo Offline — Dados salvos e medidas disponíveis; IA requer internet.',
     },
   },
@@ -441,6 +450,8 @@ export const TRANSLATIONS = {
       quickSummaryBtn: 'Quick summary',
       quickSummaryPrompt:
         'Summarize the previous response in up to 3 short bullet points, keeping the exact same clinical conclusions.',
+      aiDisclaimer:
+        'Reminder: this chat uses artificial intelligence and may contain errors. All information and clinical decisions must be confirmed by a qualified specialist.',
     },
     camera: {
       title: 'Monitor / Thermal Printout Capture',
@@ -480,10 +491,17 @@ export const TRANSLATIONS = {
       installBtn: 'Install App',
       installShort: 'App',
       installTitle: 'Install UltrAI Med on home screen',
+      installProminentBtn: 'Download / Install App',
+      installProminentHint: 'Install on phone or desktop to launch directly from your home screen',
       iosTitle: 'Install on iPhone / iPad',
       iosStep1: 'Tap the Share button in the Safari toolbar.',
       iosStep2: 'Scroll down and tap Add to Home Screen.',
       iosClose: 'Got it',
+      genericTitle: 'How to install on your phone',
+      genericStep1:
+        'Tap the browser menu (⋮) in the top right and select "Install app" or "Add to Home screen".',
+      genericStep2:
+        'On desktop, click the Install icon in the address bar.',
       offlineMsg: 'Offline Mode — Saved data & measurements available; AI requires internet.',
     },
   },
@@ -684,6 +702,8 @@ export const TRANSLATIONS = {
       quickSummaryBtn: 'Resumen rápido',
       quickSummaryPrompt:
         'Resume la respuesta anterior en un máximo de 3 puntos cortos, manteniendo exactamente las mismas conclusiones clínicas.',
+      aiDisclaimer:
+        'Recordatorio: este chat utiliza inteligencia artificial y puede contener errores. Toda información o conducta debe ser confirmada por un médico especialista.',
     },
     camera: {
       title: 'Captura de Monitor / Impresión Térmica',
@@ -723,10 +743,17 @@ export const TRANSLATIONS = {
       installBtn: 'Instalar App',
       installShort: 'App',
       installTitle: 'Instalar UltrAI Med en pantalla de inicio',
+      installProminentBtn: 'Descargar / Instalar App',
+      installProminentHint: 'Instálala en tu móvil o computadora para abrir directo desde la pantalla de inicio',
       iosTitle: 'Instalar en iPhone / iPad',
       iosStep1: 'Toque el botón Compartir en la barra de Safari.',
       iosStep2: 'Desplácese hacia abajo y toque Agregar a inicio.',
       iosClose: 'Entendido',
+      genericTitle: 'Cómo instalar en el celular',
+      genericStep1:
+        'Toque el menú (⋮) del navegador arriba a la derecha y seleccione "Instalar aplicación" o "Agregar a pantalla de inicio".',
+      genericStep2:
+        'En computadora, haga clic en el ícono de instalar en la barra de direcciones.',
       offlineMsg: 'Modo Offline — Datos guardados y medidas disponibles; IA requiere internet.',
     },
   },

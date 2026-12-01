@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import { createServer as createHttpServer } from "node:http";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
@@ -395,6 +396,24 @@ function resolveTrustedOrigin(req: Request): string {
   }
 
   return appOrigin || (hostHeader ? `${proto}://${hostHeader}` : `http://localhost:${PORT}`);
+}
+
+function injectAbsoluteSocialMetaUrls(html: string, origin: string): string {
+  const safeOrigin = origin.replace(/\/+$/, "");
+  const iconUrl = `${safeOrigin}/pwa-512x512.png`;
+  return html
+    .replace(
+      /(<meta\s+property="og:url"\s+content=")[^"]*(")/i,
+      `$1${safeOrigin}/$2`
+    )
+    .replace(
+      /(<meta\s+property="og:image(?::secure_url)?"\s+content=")[^"]*(")/gi,
+      `$1${iconUrl}$2`
+    )
+    .replace(
+      /(<meta\s+name="twitter:image"\s+content=")[^"]*(")/i,
+      `$1${iconUrl}$2`
+    );
 }
 
 async function ensureStripePricesForRegion(
@@ -2756,14 +2775,49 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
         ws: { server: httpServer },
         hmr: isHmrDisabled ? false : { server: httpServer },
       },
-      appType: "spa",
+      appType: "custom",
     });
     app.use(vite.middlewares);
+    app.get("*", async (req: Request, res: Response, next: NextFunction) => {
+      const ext = path.extname(req.path);
+      if (
+        req.path.startsWith("/api/") ||
+        (ext && ext !== ".html") ||
+        !req.accepts("html")
+      ) {
+        next();
+        return;
+      }
+      try {
+        const rawHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf-8");
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const withSocialMeta = injectAbsoluteSocialMetaUrls(
+          transformed,
+          resolveTrustedOrigin(req)
+        );
+        res.status(200).set({ "Content-Type": "text/html" }).end(withSocialMeta);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
   } else {
     const distPath = path.join(__dirname, "dist");
-    app.use(express.static(distPath));
-    app.get("*", (_req: Request, res: Response) => {
-      res.sendFile(path.join(distPath, "index.html"));
+    const distHtmlPath = path.join(distPath, "index.html");
+    const cachedDistHtml = fs.existsSync(distHtmlPath)
+      ? fs.readFileSync(distHtmlPath, "utf-8")
+      : "";
+    app.use(express.static(distPath, { index: false }));
+    app.get("*", (req: Request, res: Response) => {
+      if (!cachedDistHtml) {
+        res.sendFile(distHtmlPath);
+        return;
+      }
+      const withSocialMeta = injectAbsoluteSocialMetaUrls(
+        cachedDistHtml,
+        resolveTrustedOrigin(req)
+      );
+      res.status(200).set({ "Content-Type": "text/html" }).send(withSocialMeta);
     });
   }
 

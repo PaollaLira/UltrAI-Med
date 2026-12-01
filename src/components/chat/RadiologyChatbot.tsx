@@ -620,6 +620,10 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
             <Send className="w-4 h-4" />
           </button>
         </div>
+
+        <p className="text-[10.5px] leading-snug text-slate-400 dark:text-slate-500 text-center px-1">
+          {t.chat.aiDisclaimer}
+        </p>
       </div>
     </aside>
     <CameraModal
