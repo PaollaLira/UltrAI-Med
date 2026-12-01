@@ -571,9 +571,9 @@ class AuthService {
             data.error ||
             tr(
               lang,
-              'Não foi possível iniciar o checkout com cartão.',
-              'Unable to start card checkout.',
-              'No fue posible iniciar el pago con tarjeta.'
+              `Não foi possível iniciar o checkout com cartão (HTTP ${res.status}).`,
+              `Unable to start card checkout (HTTP ${res.status}).`,
+              `No fue posible iniciar el pago con tarjeta (HTTP ${res.status}).`
             ),
         };
       }
@@ -764,7 +764,7 @@ class AuthService {
     let billing: BillingStatusSnapshot | undefined;
     try {
       billing = await this.fetchBillingStatus(lang, forceBillingRefresh);
-    } catch {
+    } catch (err) {
       const preview: ExpiredAccountPreview = {
         id: account.id,
         name: account.name,
@@ -772,15 +772,19 @@ class AuthService {
         isStudent: Boolean(account.isStudent),
         email: account.email,
       };
+      const detailMessage =
+        err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : tr(
+              lang,
+              'Não foi possível validar sua assinatura no momento. Conclua ou verifique sua assinatura no cartão abaixo.',
+              'Unable to verify your subscription right now. Please check or activate your card subscription below.',
+              'No fue posible verificar su suscripción en este momento. Revise o active su suscripción con tarjeta abajo.'
+            );
       return {
         status: 'expired',
         account: preview,
-        message: tr(
-          lang,
-          'Não foi possível validar sua assinatura no momento. Conclua ou verifique sua assinatura no cartão abaixo.',
-          'Unable to verify your subscription right now. Please check or activate your card subscription below.',
-          'No fue posible verificar su suscripción en este momento. Revise o active su suscripción con tarjeta abajo.'
-        ),
+        message: detailMessage,
       };
     }
 

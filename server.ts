@@ -182,16 +182,34 @@ let cachedStripeSecretKey = "";
 const cachedStripePricesByRegion = new Map<BillingRegion, RegionStripePrices>();
 const ensureStripePricesPromises = new Map<BillingRegion, Promise<RegionStripePrices>>();
 
-function getStripeClient(): Stripe | null {
+function resolveConfiguredStripeKey(): string {
   const rawLiveKey = process.env.STRIPE_LIVE_SECRET_KEY?.trim();
   const rawLegacyKey = process.env.STRIPE_SECRET_KEY?.trim();
-  const key =
-    rawLiveKey && rawLiveKey !== "MY_STRIPE_LIVE_SECRET_KEY"
-      ? rawLiveKey
-      : rawLegacyKey && rawLegacyKey !== "MY_STRIPE_SECRET_KEY"
-      ? rawLegacyKey
-      : "";
-  if (!key) {
+  if (rawLiveKey && rawLiveKey !== "MY_STRIPE_LIVE_SECRET_KEY") {
+    return rawLiveKey;
+  }
+  if (rawLegacyKey && rawLegacyKey !== "MY_STRIPE_SECRET_KEY") {
+    return rawLegacyKey;
+  }
+  return "";
+}
+
+function isPublishableStripeKeyConfigured(): boolean {
+  const key = resolveConfiguredStripeKey();
+  return /^pk_(live|test)_/i.test(key);
+}
+
+function getPublishableKeyErrorMessage(lang: AppLang): string {
+  return lang === "en"
+    ? "Wrong key in STRIPE_LIVE_SECRET_KEY: you saved a Publishable key (pk_live_...). Replace it with your Secret key (sk_live_...) in AI Studio Settings > Secrets."
+    : lang === "es"
+    ? "Clave incorrecta en STRIPE_LIVE_SECRET_KEY: guardaste una clave publicable (pk_live_...). Reemplázala por la clave secreta (sk_live_...) en Configuración > Secrets."
+    : "Chave incorreta em STRIPE_LIVE_SECRET_KEY: você colocou a Chave Publicável (pk_live_...). Substitua pela Chave Secreta (sk_live_...) em Configurações > Secrets no AI Studio.";
+}
+
+function getStripeClient(): Stripe | null {
+  const key = resolveConfiguredStripeKey();
+  if (!key || /^pk_(live|test)_/i.test(key)) {
     return null;
   }
   if (!cachedStripeClient || cachedStripeSecretKey !== key) {
@@ -203,13 +221,126 @@ function getStripeClient(): Stripe | null {
   return cachedStripeClient;
 }
 
+function formatFriendlyStripeError(
+  err: unknown,
+  lang: AppLang,
+  fallbackAction: "checkout" | "status" = "checkout"
+): { statusCode: number; message: string } {
+  const stripeErr = err as {
+    type?: string;
+    code?: string;
+    message?: string;
+  };
+  const msg = String(stripeErr?.message || (err instanceof Error ? err.message : "") || "");
+  const type = String(stripeErr?.type || "");
+  const code = String(stripeErr?.code || "");
+
+  if (
+    type === "StripeAuthenticationError" ||
+    /invalid api key|expired api key|publishable\s*(?:api\s*)?key|secret-key-required/i.test(msg)
+  ) {
+    return {
+      statusCode: 400,
+      message: getPublishableKeyErrorMessage(lang),
+    };
+  }
+
+  if (
+    type === "StripePermissionError" ||
+    /does not have the required permissions|permission/i.test(msg)
+  ) {
+    return {
+      statusCode: 403,
+      message:
+        lang === "en"
+          ? "The configured Stripe key lacks permissions for Products, Prices, Customers, or Checkout Sessions. Use the standard sk_live_ secret key."
+          : lang === "es"
+          ? "La clave de Stripe configurada no tiene permisos suficientes. Usa la clave secreta estándar sk_live_."
+          : "A chave da Stripe configurada não tem todas as permissões necessárias (Produtos, Preços, Clientes e Checkout). Use a chave secreta padrão (sk_live_...).",
+    };
+  }
+
+  if (
+    /business name|statement descriptor|support.*email|support.*url|public details|public business/i.test(
+      `${code} ${msg}`
+    )
+  ) {
+    return {
+      statusCode: 400,
+      message:
+        lang === "en"
+          ? "Complete your Stripe public business details first (Stripe Dashboard > Settings > Public details: business name, support email, and statement descriptor)."
+          : lang === "es"
+          ? "Completa primero los datos públicos de tu negocio en Stripe (Configuración > Detalles públicos: nombre comercial, correo de soporte y descripción en extracto)."
+          : "Complete os dados públicos da sua conta na Stripe (Configurações > Detalhes públicos: Nome comercial, E-mail de suporte e Descrição na fatura).",
+    };
+  }
+
+  if (
+    /cannot currently make live charges|activate your account|not activated|complete your account|account.*verification|charges_enabled|account_invalid|restricted/i.test(
+      `${code} ${msg}`
+    )
+  ) {
+    return {
+      statusCode: 403,
+      message:
+        lang === "en"
+          ? "Your Stripe Live account is still under verification/review and cannot accept live charges yet. Check your Stripe Dashboard status."
+          : lang === "es"
+          ? "Tu cuenta de Stripe en modo Producción aún está en revisión y no puede procesar cobros reales todavía."
+          : "Sua conta da Stripe em modo Produção (Live) ainda está em análise/verificação e não pode abrir cobranças reais. Acompanhe o status no painel da Stripe.",
+    };
+  }
+
+  if (/payment_method|payment method|no valid payment/i.test(`${code} ${msg}`)) {
+    return {
+      statusCode: 400,
+      message:
+        lang === "en"
+          ? "Credit card payments are not enabled in your Stripe Live Dashboard yet (Settings > Payments > Payment methods)."
+          : lang === "es"
+          ? "Los pagos con tarjeta aún no están activos en tu cuenta Live de Stripe (Configuración > Pagos > Métodos de pago)."
+          : "O recebimento por Cartão ainda não está ativado no modo Live da Stripe (Configurações > Pagamentos > Métodos de pagamento).",
+    };
+  }
+
+  const safeDetail = msg
+    .replace(/\b(sk|rk|pk)_(live|test)_[a-zA-Z0-9]+/g, "$1_$2_***")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 220);
+  const detailSuffix = safeDetail
+    ? ` (${code ? `${code}: ` : ""}${safeDetail})`
+    : "";
+
+  return {
+    statusCode: fallbackAction === "status" ? 503 : 500,
+    message:
+      fallbackAction === "status"
+        ? lang === "en"
+          ? `Unable to load subscription status from Stripe. Please try again.${detailSuffix}`
+          : lang === "es"
+          ? `No fue posible consultar el estado de su suscripción en Stripe.${detailSuffix}`
+          : `Não foi possível consultar o status da sua assinatura na Stripe. Tente novamente.${detailSuffix}`
+        : lang === "en"
+        ? `Failed to create Stripe Checkout session. Please verify your Stripe account settings.${detailSuffix}`
+        : lang === "es"
+        ? `Error al crear la sesión de Stripe Checkout. Verifique la configuración de Stripe.${detailSuffix}`
+        : `Não foi possível abrir o checkout da Stripe. Verifique a configuração da conta Stripe.${detailSuffix}`,
+  };
+}
+
 function invalidateUserBillingCache(uid: string): void {
   userAccessCache.delete(uid);
   stripeBillingCache.delete(uid);
 }
 
 function resolveTrustedOrigin(req: Request): string {
-  const hostHeader = req.get("host")?.trim();
+  const forwardedHostRaw =
+    typeof req.headers["x-forwarded-host"] === "string"
+      ? req.headers["x-forwarded-host"].split(",")[0].trim()
+      : "";
+  const hostHeader = (forwardedHostRaw || req.get("host") || "").trim();
   const forwardedProto =
     typeof req.headers["x-forwarded-proto"] === "string"
       ? req.headers["x-forwarded-proto"].split(",")[0].trim()
@@ -239,9 +370,13 @@ function resolveTrustedOrigin(req: Request): string {
     try {
       const parsedOrigin = new URL(originHeader.trim());
       if (parsedOrigin.protocol === "https:" || parsedOrigin.protocol === "http:") {
+        const isTrustedRunApp =
+          parsedOrigin.protocol === "https:" &&
+          parsedOrigin.hostname.endsWith(".run.app");
         if (
           (hostHeader && parsedOrigin.host === hostHeader) ||
-          (appOrigin && parsedOrigin.origin === appOrigin)
+          (appOrigin && parsedOrigin.origin === appOrigin) ||
+          isTrustedRunApp
         ) {
           return parsedOrigin.origin;
         }
@@ -251,11 +386,15 @@ function resolveTrustedOrigin(req: Request): string {
     }
   }
 
-  if (hostHeader && /^[a-zA-Z0-9._:-]+$/.test(hostHeader)) {
+  if (
+    hostHeader &&
+    /^[a-zA-Z0-9._:-]+$/.test(hostHeader) &&
+    !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(hostHeader)
+  ) {
     return `${proto}://${hostHeader}`;
   }
 
-  return appOrigin || `http://localhost:${PORT}`;
+  return appOrigin || (hostHeader ? `${proto}://${hostHeader}` : `http://localhost:${PORT}`);
 }
 
 async function ensureStripePricesForRegion(
@@ -1664,6 +1803,7 @@ function buildPatientContextText(
 
 async function startServer() {
   const app = express();
+  app.set("trust proxy", 1);
   const httpServer = createHttpServer(app);
   app.use(express.json({ limit: "25mb" }));
 
@@ -1676,6 +1816,11 @@ async function startServer() {
       const authUser = res.locals.authUser as { uid: string; email?: string };
       const idToken = res.locals.idToken as string;
       const forceRefresh = req.query?.refresh === "1";
+
+      if (isPublishableStripeKeyConfigured()) {
+        res.status(400).json({ error: getPublishableKeyErrorMessage(lang) });
+        return;
+      }
 
       const stripe = getStripeClient();
       if (!stripe) {
@@ -1716,14 +1861,8 @@ async function startServer() {
         res.json(snapshot);
       } catch (err) {
         console.error("Erro ao consultar /api/billing/status:", err);
-        res.status(503).json({
-          error:
-            lang === "en"
-              ? "Unable to load subscription status from Stripe. Please try again."
-              : lang === "es"
-              ? "No fue posible consultar el estado de su suscripción en Stripe."
-              : "Não foi possível consultar o status da sua assinatura na Stripe. Tente novamente.",
-        });
+        const { statusCode, message } = formatFriendlyStripeError(err, lang, "status");
+        res.status(statusCode).json({ error: message });
       }
     }
   );
@@ -1744,6 +1883,11 @@ async function startServer() {
         email?: string;
         name?: string;
       };
+
+      if (isPublishableStripeKeyConfigured()) {
+        res.status(400).json({ error: getPublishableKeyErrorMessage(lang) });
+        return;
+      }
 
       const stripe = getStripeClient();
       if (!stripe) {
@@ -1846,10 +1990,9 @@ async function startServer() {
             : `Teste grátis de 3 dias ativado! Cobrança de ${month1Display} ao término do 3º dia (1º mês) e ${monthlyDisplay}/mês somente a partir do 2º mês.`
           : submitMessage;
 
-        const session = await stripe.checkout.sessions.create({
+        const sessionBaseParams: Stripe.Checkout.SessionCreateParams = {
           mode: "subscription",
           customer: customer.id,
-          allowed_payment_method_types: ["card"],
           payment_method_collection: "always",
           allow_promotion_codes: true,
           locale: lang === "en" ? "en" : lang === "es" ? "es" : "pt-BR",
@@ -1879,7 +2022,23 @@ async function startServer() {
           },
           success_url: `${origin}/?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
           cancel_url: `${origin}/?checkout=canceled`,
-        });
+        };
+
+        let session: Stripe.Checkout.Session;
+        try {
+          session = await stripe.checkout.sessions.create({
+            ...sessionBaseParams,
+            allowed_payment_method_types: ["card"],
+          });
+        } catch (checkoutErr) {
+          const errMsg =
+            checkoutErr instanceof Error ? checkoutErr.message : String(checkoutErr || "");
+          if (/allowed_payment_method_types|payment_method/i.test(errMsg)) {
+            session = await stripe.checkout.sessions.create(sessionBaseParams);
+          } else {
+            throw checkoutErr;
+          }
+        }
 
         res.json({
           url: session.url,
@@ -1887,14 +2046,8 @@ async function startServer() {
         });
       } catch (err) {
         console.error("Erro em /api/billing/create-checkout:", err);
-        res.status(500).json({
-          error:
-            lang === "en"
-              ? "Failed to create Stripe Checkout session. Please verify your Stripe account settings."
-              : lang === "es"
-              ? "Error al crear la sesión de Stripe Checkout. Verifique la configuración de Stripe."
-              : "Não foi possível abrir o checkout da Stripe. Verifique a configuração da conta Stripe.",
-        });
+        const { statusCode, message } = formatFriendlyStripeError(err, lang, "checkout");
+        res.status(statusCode).json({ error: message });
       }
     }
   );
@@ -1918,6 +2071,11 @@ async function startServer() {
               ? "ID de sesión de Stripe inválido."
               : "Identificador de sessão da Stripe inválido.",
         });
+        return;
+      }
+
+      if (isPublishableStripeKeyConfigured()) {
+        res.status(400).json({ error: getPublishableKeyErrorMessage(lang) });
         return;
       }
 
@@ -1997,6 +2155,11 @@ async function startServer() {
       const body = (req.body || {}) as { language?: AppLang };
       const lang = getLang(body.language);
       const authUser = res.locals.authUser as { uid: string; email?: string };
+
+      if (isPublishableStripeKeyConfigured()) {
+        res.status(400).json({ error: getPublishableKeyErrorMessage(lang) });
+        return;
+      }
 
       const stripe = getStripeClient();
       if (!stripe) {
