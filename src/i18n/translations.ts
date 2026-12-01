@@ -194,9 +194,6 @@ export const TRANSLATIONS = {
       briefDescQuickBtn: 'Descrição breve de algo que você quiser digitar...',
       briefDescPrefill:
         'Faça uma descrição breve e objetiva baseada na literatura médica sobre: ',
-      quickSummaryBtn: 'Resumo rápido',
-      quickSummaryPrompt:
-        'Resuma a resposta anterior em até 3 tópicos curtos e diretos, mantendo exatamente as mesmas conclusões clínicas.',
       aiDisclaimer:
         'Lembrete: este chat utiliza inteligência artificial e pode conter erros. Toda informação ou conduta deve ser confirmada por profissional habilitado.',
     },
@@ -445,9 +442,6 @@ export const TRANSLATIONS = {
       briefDescQuickBtn: 'Brief description of a topic you want to type...',
       briefDescPrefill:
         'Provide a brief, objective evidence-based medical description of: ',
-      quickSummaryBtn: 'Quick summary',
-      quickSummaryPrompt:
-        'Summarize the previous response in up to 3 short bullet points, keeping the exact same clinical conclusions.',
       aiDisclaimer:
         'Reminder: this chat uses artificial intelligence and may contain errors. All information and clinical decisions must be confirmed by a qualified professional.',
     },
@@ -696,9 +690,6 @@ export const TRANSLATIONS = {
       briefDescQuickBtn: 'Descripción breve de algo que desee escribir...',
       briefDescPrefill:
         'Realice una descripción breve y objetiva basada en la literatura médica sobre: ',
-      quickSummaryBtn: 'Resumen rápido',
-      quickSummaryPrompt:
-        'Resume la respuesta anterior en un máximo de 3 puntos cortos, manteniendo exactamente las mismas conclusiones clínicas.',
       aiDisclaimer:
         'Recordatorio: este chat utiliza inteligencia artificial y puede contener errores. Toda información o conducta debe ser confirmada por un profesional habilitado.',
     },

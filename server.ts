@@ -2882,6 +2882,13 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
 
       // Constrói o histórico multi-turno recente para o Gemini (mantém latência baixa)
       const recentMessages = messages.slice(isFast ? -6 : -12);
+      const fastTurnFormatCue =
+        lang === "en"
+          ? "\n\n[FAST CONSULT FORMAT — MANDATORY: Reply directly in AT MOST 3 short bullet points using \"• \", 1 objective sentence per bullet (~45–60 words total), no intro or title, unless I explicitly asked for a detailed explanation.]"
+          : lang === "es"
+          ? "\n\n[FORMATO CONSULTA RÁPIDA — OBLIGATORIO: Responde directamente en COMO MÁXIMO 3 viñetas cortas con \"• \", 1 frase objetiva por viñeta (~45–60 palabras en total), sin introducción ni títulos, salvo que pida explícitamente una explicación detallada.]"
+          : "\n\n[FORMATO CONSULTA RÁPIDA — OBRIGATÓRIO: Responda diretamente em NO MÁXIMO 3 tópicos curtos com \"• \", 1 frase objetiva por tópico (~45–60 palavras no total), sem introdução nem título, salvo se eu pedir explicitamente explicação detalhada.]";
+
       const contents = recentMessages.map((turn, idx) => {
         const isLastUserTurn =
           idx === recentMessages.length - 1 && turn.role === "user";
@@ -2902,14 +2909,20 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
           }
         }
 
-        parts.push({ text: turn.text });
+        const effectiveTurnText =
+          isLastUserTurn && isFast ? `${turn.text}${fastTurnFormatCue}` : turn.text;
+        parts.push({ text: effectiveTurnText });
         return {
           role: turn.role,
           parts,
         };
       });
 
-      const fastChatConfig = { systemInstruction, seed: 42 };
+      const fastChatConfig = {
+        systemInstruction,
+        seed: 42,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+      };
       const reasoningChatConfig = {
         systemInstruction,
         seed: 42,

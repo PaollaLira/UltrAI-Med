@@ -166,8 +166,7 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
     setErrorMsg(null);
   };
 
-  const handleSend = async (customPrompt?: string, overrideMode?: ChatModelMode) => {
-    const activeMode = overrideMode ?? modelMode;
+  const handleSend = async (customPrompt?: string) => {
     const shouldAttachImage = attachImage && !!chatImageDataUrl;
     const rawText = (customPrompt ?? input).trim();
     const effectiveText =
@@ -203,7 +202,7 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
         report,
         imageDataUrl: shouldAttachImage ? chatImageDataUrl : undefined,
         attachImage: shouldAttachImage,
-        modelMode: activeMode,
+        modelMode,
         language: lang,
       });
 
@@ -443,22 +442,6 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
                         </>
                       )}
                     </button>
-                    {modelMode !== 'reasoning' && msg.text.length > 360 && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <button
-                          type="button"
-                          disabled={isSending}
-                          onClick={() => handleSend(t.chat.quickSummaryPrompt, 'fast')}
-                          className="inline-flex items-center gap-1 text-slate-400 hover:text-teal-700 dark:hover:text-cyan-400 transition-colors py-0.5 px-1 rounded disabled:opacity-50"
-                          title={t.chat.quickSummaryBtn}
-                          aria-label={t.chat.quickSummaryBtn}
-                        >
-                          <Zap className="w-3 h-3" />
-                          <span className="font-sans text-[10px]">{t.chat.quickSummaryBtn}</span>
-                        </button>
-                      </>
-                    )}
                   </>
                 )}
               </div>
