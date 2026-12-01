@@ -1207,7 +1207,7 @@ async function requireVerifiedFirebaseUser(
   }
 }
 
-const ACTIVE_SESSION_CACHE_TTL_MS = 30_000;
+const ACTIVE_SESSION_CACHE_TTL_MS = 5_000;
 const activeSessionCache = new Map<string, { sessionId: string | null; cachedAt: number }>();
 
 async function fetchActiveSessionIdFromFirestore(
@@ -1260,14 +1260,13 @@ async function verifySingleActiveSession(
   idToken: string,
   headerSessionId: string | undefined
 ): Promise<boolean> {
-  const claimed = typeof headerSessionId === "string" ? headerSessionId.trim() : "";
-  if (!claimed || !/^[a-zA-Z0-9_-]{16,64}$/.test(claimed)) {
-    return true;
-  }
+  const rawClaimed = typeof headerSessionId === "string" ? headerSessionId.trim() : "";
+  const claimed = /^[a-zA-Z0-9_-]{16,64}$/.test(rawClaimed) ? rawClaimed : "";
 
   const now = Date.now();
   const cached = activeSessionCache.get(uid);
   if (
+    claimed &&
     cached &&
     now - cached.cachedAt < ACTIVE_SESSION_CACHE_TTL_MS &&
     cached.sessionId === claimed
@@ -1277,9 +1276,10 @@ async function verifySingleActiveSession(
 
   try {
     const remoteSessionId = await fetchActiveSessionIdFromFirestore(uid, idToken);
-    return !remoteSessionId || remoteSessionId === claimed;
+    if (!remoteSessionId) return true;
+    return Boolean(claimed && remoteSessionId === claimed);
   } catch {
-    // Fail open on transient Firestore REST errors; client onSnapshot still enforces real-time kickout
+    // Fail open on transient Firestore REST errors; client watcher still enforces real-time kickout
     return true;
   }
 }

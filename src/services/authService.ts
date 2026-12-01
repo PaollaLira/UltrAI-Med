@@ -12,6 +12,7 @@ import {
   Timestamp,
   doc,
   getDoc,
+  getDocFromServer,
   onSnapshot,
   serverTimestamp,
   setDoc,
@@ -227,6 +228,7 @@ class AuthService {
   private pendingSessionClaim = false;
   private inFlightClaim: { uid: string; promise: Promise<string> } | null = null;
   private pendingSignedOutNotice: string | null = null;
+  private ensureSessionWatcher: ((uid: string) => void) | null = null;
 
   private isBrowser(): boolean {
     return typeof window !== 'undefined' && typeof localStorage !== 'undefined';
@@ -415,6 +417,7 @@ class AuthService {
             sessionUpdatedAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+          this.ensureSessionWatcher?.(uid);
           return nextSessionId;
         } catch (error) {
           if (!this.isTransientError(error) || attempt === 2) {
@@ -1042,9 +1045,17 @@ class AuthService {
     let snap;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        snap = await getDoc(userRef);
+        snap = await getDocFromServer(userRef);
         break;
       } catch (error) {
+        if (this.isTransientError(error) && attempt === 2) {
+          try {
+            snap = await getDoc(userRef);
+            break;
+          } catch {
+            // fall through to standard error handling below
+          }
+        }
         if (!this.isTransientError(error) || attempt === 2) {
           handleFirestoreError(error, OperationType.GET, path);
         }
@@ -1224,7 +1235,11 @@ class AuthService {
     let revalidateTimer: ReturnType<typeof setTimeout> | null = null;
     let onlineHandler: (() => void) | null = null;
     let unsubscribeSessionWatch: (() => void) | null = null;
+    let sessionPollTimer: ReturnType<typeof setInterval> | null = null;
+    let sessionWatchRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    let sessionWakeCleanup: (() => void) | null = null;
     let watchedUid: string | null = null;
+    let isForcingSignOut = false;
 
     const cleanupRetryListeners = () => {
       if (revalidateTimer !== null) {
@@ -1242,7 +1257,52 @@ class AuthService {
         unsubscribeSessionWatch();
         unsubscribeSessionWatch = null;
       }
+      if (sessionPollTimer !== null) {
+        clearInterval(sessionPollTimer);
+        sessionPollTimer = null;
+      }
+      if (sessionWatchRetryTimer !== null) {
+        clearTimeout(sessionWatchRetryTimer);
+        sessionWatchRetryTimer = null;
+      }
+      if (sessionWakeCleanup) {
+        sessionWakeCleanup();
+        sessionWakeCleanup = null;
+      }
       watchedUid = null;
+    };
+
+    const triggerSessionReplacedSignOut = (uid: string) => {
+      if (disposed || isForcingSignOut) return;
+      isForcingSignOut = true;
+      cleanupSessionWatcher();
+      void this.forceSignOutSessionReplaced(uid, lang)
+        .then((signedOutState) => {
+          if (!disposed) {
+            onStateChange(signedOutState);
+          }
+        })
+        .finally(() => {
+          isForcingSignOut = false;
+        });
+    };
+
+    const evaluateRemoteSession = (
+      uid: string,
+      data: Partial<FirestoreUserProfileDoc> | undefined
+    ) => {
+      if (disposed || isForcingSignOut || !data) return;
+      if (this.pendingSessionClaim || this.inFlightClaim?.uid === uid) return;
+
+      const remoteSessionId =
+        typeof data.activeSessionId === 'string' && data.activeSessionId.length >= 16
+          ? data.activeSessionId
+          : null;
+      const localSessionId = this.getLocalSessionId(uid);
+
+      if (remoteSessionId && (!localSessionId || remoteSessionId !== localSessionId)) {
+        triggerSessionReplacedSignOut(uid);
+      }
     };
 
     const attachSingleSessionWatcher = (uid: string) => {
@@ -1253,43 +1313,84 @@ class AuthService {
       const path = `users/${uid}`;
       const userRef = doc(db, 'users', uid);
 
-      unsubscribeSessionWatch = onSnapshot(
-        userRef,
-        (snapshot) => {
-          if (disposed || !snapshot.exists() || snapshot.metadata.hasPendingWrites) {
-            return;
-          }
-          if (this.pendingSessionClaim || this.inFlightClaim?.uid === uid) {
-            return;
-          }
+      let isCheckingServer = false;
+      const verifySessionFromServer = async () => {
+        if (disposed || isForcingSignOut || isCheckingServer || watchedUid !== uid) return;
+        if (auth.currentUser?.uid !== uid) return;
+        if (this.pendingSessionClaim || this.inFlightClaim?.uid === uid) return;
 
-          const data = snapshot.data() as Partial<FirestoreUserProfileDoc>;
-          const remoteSessionId =
-            typeof data.activeSessionId === 'string' && data.activeSessionId.length >= 16
-              ? data.activeSessionId
-              : null;
-          const localSessionId = this.getLocalSessionId(uid);
+        isCheckingServer = true;
+        try {
+          const freshSnap = await getDocFromServer(userRef);
+          if (freshSnap.exists()) {
+            evaluateRemoteSession(uid, freshSnap.data() as Partial<FirestoreUserProfileDoc>);
+          }
+        } catch {
+          // ignore transient offline/network errors; onSnapshot or next focus/poll will recheck
+        } finally {
+          isCheckingServer = false;
+        }
+      };
 
-          if (remoteSessionId && localSessionId && remoteSessionId !== localSessionId) {
-            cleanupSessionWatcher();
-            void this.forceSignOutSessionReplaced(uid, lang).then((signedOutState) => {
-              if (!disposed) {
-                onStateChange(signedOutState);
+      const startRealtimeListener = () => {
+        if (disposed || watchedUid !== uid || unsubscribeSessionWatch) return;
+        unsubscribeSessionWatch = onSnapshot(
+          userRef,
+          (snapshot) => {
+            if (disposed || !snapshot.exists() || snapshot.metadata.hasPendingWrites) {
+              return;
+            }
+            evaluateRemoteSession(uid, snapshot.data() as Partial<FirestoreUserProfileDoc>);
+          },
+          (error) => {
+            unsubscribeSessionWatch = null;
+            try {
+              handleFirestoreError(error, OperationType.GET, path);
+            } catch (formattedErr) {
+              if (!this.isTransientError(error) && onError) {
+                onError(formattedErr);
               }
-            });
-          }
-        },
-        (error) => {
-          try {
-            handleFirestoreError(error, OperationType.GET, path);
-          } catch (formattedErr) {
-            if (!this.isTransientError(error) && onError) {
-              onError(formattedErr);
+            }
+            // Self-heal the real-time listener after transient drops
+            if (!disposed && watchedUid === uid && sessionWatchRetryTimer === null) {
+              sessionWatchRetryTimer = setTimeout(() => {
+                sessionWatchRetryTimer = null;
+                startRealtimeListener();
+                void verifySessionFromServer();
+              }, 4000);
             }
           }
+        );
+      };
+
+      startRealtimeListener();
+
+      if (typeof window !== 'undefined') {
+        const handleWake = () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            return;
+          }
+          startRealtimeListener();
+          void verifySessionFromServer();
+        };
+        window.addEventListener('focus', handleWake);
+        window.addEventListener('online', handleWake);
+        document.addEventListener('visibilitychange', handleWake);
+        sessionWakeCleanup = () => {
+          window.removeEventListener('focus', handleWake);
+          window.removeEventListener('online', handleWake);
+          document.removeEventListener('visibilitychange', handleWake);
+        };
+      }
+
+      sessionPollTimer = setInterval(() => {
+        if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+          void verifySessionFromServer();
         }
-      );
+      }, 10_000);
     };
+
+    this.ensureSessionWatcher = attachSingleSessionWatcher;
 
     const scheduleRevalidation = (uid: string) => {
       cleanupRetryListeners();
@@ -1379,6 +1480,9 @@ class AuthService {
 
     return () => {
       disposed = true;
+      if (this.ensureSessionWatcher === attachSingleSessionWatcher) {
+        this.ensureSessionWatcher = null;
+      }
       cleanupRetryListeners();
       cleanupSessionWatcher();
       unsubscribe();
