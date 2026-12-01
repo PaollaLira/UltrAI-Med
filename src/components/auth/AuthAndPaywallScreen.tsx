@@ -54,6 +54,7 @@ interface AuthAndPaywallScreenProps {
   initialVerifyEmail?: string | null;
   initialDefaultName?: string;
   initialPaymentNotice?: string | null;
+  initialLoginNotice?: string | null;
   onCancelUpgrade?: () => void;
 }
 
@@ -68,6 +69,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
   initialVerifyEmail = null,
   initialDefaultName = '',
   initialPaymentNotice = null,
+  initialLoginNotice = null,
   onCancelUpgrade,
 }) => {
   const { lang, toggleLang, t } = useLanguage();
@@ -85,8 +87,14 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
-  const [loginNotice, setLoginNotice] = useState<string | null>(null);
+  const [loginNotice, setLoginNotice] = useState<string | null>(initialLoginNotice);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (initialLoginNotice) {
+      setLoginNotice(initialLoginNotice);
+    }
+  }, [initialLoginNotice]);
 
   const [expiredAccount, setExpiredAccount] = useState<ExpiredAccountPreview | null>(
     existingSession
@@ -570,7 +578,6 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <PWAInstallButton />
             <button
               type="button"
               onClick={toggleLang}
@@ -755,9 +762,10 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                 {loginNotice && (
                   <div
                     role="status"
-                    className="p-3 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 text-xs text-teal-800 dark:text-cyan-200"
+                    className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2"
                   >
-                    {loginNotice}
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <span className="leading-relaxed">{loginNotice}</span>
                   </div>
                 )}
 

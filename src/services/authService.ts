@@ -12,6 +12,7 @@ import {
   Timestamp,
   doc,
   getDoc,
+  onSnapshot,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -33,8 +34,16 @@ import {
 } from '../types/auth';
 
 const PENDING_PROFILE_PREFIX = 'ultrai_med_pending_profile_v1_';
+const SESSION_CACHE_PREFIX = 'ultrai_med_session_cache_v1_';
+const ACTIVE_SESSION_ID_PREFIX = 'ultrai_med_active_session_id_v1_';
+const SESSION_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TRIAL_DAYS = 3;
+
+interface CachedAuthSessionPayload {
+  session: AuthSession;
+  cachedAt: number;
+}
 
 interface PendingProfilePayload {
   name: string;
@@ -51,6 +60,8 @@ interface FirestoreUserProfileDoc {
   subscriptionStatus: SubscriptionStatus;
   trialEndsAt: Timestamp;
   subscriptionEndsAt?: Timestamp;
+  activeSessionId?: string;
+  sessionUpdatedAt?: Timestamp;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -160,7 +171,7 @@ export function detectDefaultBillingRegion(lang: AppLanguage): BillingRegion {
   return 'us';
 }
 
-export interface RegionPricingDisplay {
+interface RegionPricingDisplay {
   region: BillingRegion;
   currency: BillingCurrency;
   zeroDisplay: string;
@@ -212,6 +223,11 @@ export function getRegionPricingDisplay(
 }
 
 class AuthService {
+  private inMemorySessionIds = new Map<string, string>();
+  private pendingSessionClaim = false;
+  private inFlightClaim: { uid: string; promise: Promise<string> } | null = null;
+  private pendingSignedOutNotice: string | null = null;
+
   private isBrowser(): boolean {
     return typeof window !== 'undefined' && typeof localStorage !== 'undefined';
   }
@@ -255,7 +271,238 @@ class AuthService {
     }
   }
 
-  public requestDurableStorage(): void {
+  private getSessionCacheKey(uid: string): string {
+    return `${SESSION_CACHE_PREFIX}${uid}`;
+  }
+
+  private saveCachedSession(uid: string, session: AuthSession): void {
+    if (!this.isBrowser()) return;
+    try {
+      const payload: CachedAuthSessionPayload = {
+        session,
+        cachedAt: Date.now(),
+      };
+      localStorage.setItem(this.getSessionCacheKey(uid), JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  private readCachedSession(uid: string): AuthSession | null {
+    if (!this.isBrowser()) return null;
+    try {
+      const raw = localStorage.getItem(this.getSessionCacheKey(uid));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<CachedAuthSessionPayload>;
+      if (
+        !parsed.session ||
+        typeof parsed.cachedAt !== 'number' ||
+        parsed.session.accountId !== uid
+      ) {
+        return null;
+      }
+      if (Date.now() - parsed.cachedAt > SESSION_CACHE_MAX_AGE_MS) {
+        return null;
+      }
+      return parsed.session;
+    } catch {
+      return null;
+    }
+  }
+
+  private clearCachedSession(uid: string): void {
+    if (!this.isBrowser()) return;
+    try {
+      localStorage.removeItem(this.getSessionCacheKey(uid));
+    } catch {
+      // ignore
+    }
+  }
+
+  private getSessionIdKey(uid: string): string {
+    return `${ACTIVE_SESSION_ID_PREFIX}${uid}`;
+  }
+
+  private generateSessionId(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `sess_${crypto.randomUUID().replace(/-/g, '')}`;
+    }
+    const bytes = new Uint8Array(16);
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = Math.floor(Math.random() * 256);
+      }
+    }
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `sess_${hex}`;
+  }
+
+  private getLocalSessionId(uid: string): string | null {
+    const inMem = this.inMemorySessionIds.get(uid);
+    if (this.isBrowser()) {
+      try {
+        const stored = localStorage.getItem(this.getSessionIdKey(uid));
+        if (stored && /^[a-zA-Z0-9_-]{16,64}$/.test(stored)) {
+          this.inMemorySessionIds.set(uid, stored);
+          return stored;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return inMem ?? null;
+  }
+
+  private saveLocalSessionId(uid: string, sessionId: string): void {
+    this.inMemorySessionIds.set(uid, sessionId);
+    if (!this.isBrowser()) return;
+    try {
+      localStorage.setItem(this.getSessionIdKey(uid), sessionId);
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  private clearLocalSessionId(uid: string): void {
+    this.inMemorySessionIds.delete(uid);
+    if (!this.isBrowser()) return;
+    try {
+      localStorage.removeItem(this.getSessionIdKey(uid));
+    } catch {
+      // ignore
+    }
+  }
+
+  public getCurrentActiveSessionId(): string | null {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return null;
+    return this.getLocalSessionId(uid);
+  }
+
+  private getSessionReplacedNotice(lang: AppLanguage): string {
+    return tr(
+      lang,
+      'Sua conta foi conectada em outro dispositivo. Apenas um login ativo por vez é permitido — entre novamente para usar este aparelho.',
+      'Your account was signed in on another device. Only one active login at a time is allowed — sign in again to use this device.',
+      'Su cuenta se inició en otro dispositivo. Solo se permite un inicio de sesión activo a la vez — inicie sesión nuevamente para usar este equipo.'
+    );
+  }
+
+  private consumePendingSignedOutNotice(): string | undefined {
+    const notice = this.pendingSignedOutNotice;
+    this.pendingSignedOutNotice = null;
+    return notice || undefined;
+  }
+
+  private async claimActiveSessionForUser(uid: string): Promise<string> {
+    if (this.inFlightClaim?.uid === uid) {
+      return this.inFlightClaim.promise;
+    }
+
+    const claimPromise = (async () => {
+      const nextSessionId = this.generateSessionId();
+      this.saveLocalSessionId(uid, nextSessionId);
+
+      const path = `users/${uid}`;
+      const userRef = doc(db, 'users', uid);
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await updateDoc(userRef, {
+            activeSessionId: nextSessionId,
+            sessionUpdatedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          return nextSessionId;
+        } catch (error) {
+          if (!this.isTransientError(error) || attempt === 2) {
+            handleFirestoreError(error, OperationType.UPDATE, path);
+          }
+          await this.delay(450 * (attempt + 1));
+        }
+      }
+
+      return nextSessionId;
+    })().finally(() => {
+      if (this.inFlightClaim?.uid === uid) {
+        this.inFlightClaim = null;
+      }
+    });
+
+    this.inFlightClaim = { uid, promise: claimPromise };
+    return claimPromise;
+  }
+
+  private async forceSignOutSessionReplaced(
+    uid: string,
+    lang: AppLanguage
+  ): Promise<AuthBootstrapState> {
+    const notice = this.getSessionReplacedNotice(lang);
+    this.pendingSessionClaim = false;
+    this.clearCachedSession(uid);
+    this.clearLocalSessionId(uid);
+    this.pendingSignedOutNotice = notice;
+    try {
+      await signOut(auth);
+    } catch {
+      // ignore signOut failures when already signed out
+    }
+    return { status: 'signed_out', notice };
+  }
+
+  public async handleRemoteSessionReplaced(lang: AppLanguage = 'pt'): Promise<void> {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    await this.forceSignOutSessionReplaced(uid, lang);
+  }
+
+  private async delay(ms: number): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  private isPermanentAuthError(error: unknown): boolean {
+    const code = error instanceof FirebaseError ? error.code : '';
+    return (
+      code === 'auth/user-disabled' ||
+      code === 'auth/user-token-expired' ||
+      code === 'auth/invalid-user-token' ||
+      code === 'auth/user-not-found'
+    );
+  }
+
+  private isTransientError(error: unknown): boolean {
+    if (this.isPermanentAuthError(error)) return false;
+
+    const status =
+      typeof (error as { status?: unknown } | null)?.status === 'number'
+        ? (error as { status: number }).status
+        : 0;
+    if (status === 408 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+      return true;
+    }
+
+    const code = error instanceof FirebaseError ? error.code : '';
+    if (
+      code === 'auth/network-request-failed' ||
+      code === 'unavailable' ||
+      code === 'deadline-exceeded' ||
+      code === 'aborted' ||
+      code === 'internal' ||
+      code === 'resource-exhausted' ||
+      code === 'unknown'
+    ) {
+      return true;
+    }
+
+    const message = error instanceof Error ? error.message : String(error || '');
+    return /network|failed to fetch|fetch failed|load failed|offline|unavailable|timeout|timed out|aborted|ECONNREFUSED|502|503|504/i.test(
+      message
+    );
+  }
+
+  private requestDurableStorage(): void {
     if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
       void navigator.storage.persist().catch(() => undefined);
     }
@@ -430,17 +677,30 @@ class AuthService {
   }
 
   private async ensureFreshVerifiedToken(user: User): Promise<boolean> {
-    if (!user.emailVerified) {
-      await user.reload();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (!user.emailVerified) {
+          await user.reload();
+        }
+        if (!user.emailVerified) {
+          return false;
+        }
+        const tokenResult = await user.getIdTokenResult();
+        if (!tokenResult.claims?.email_verified) {
+          await user.getIdToken(true);
+        }
+        return true;
+      } catch (err) {
+        if (!this.isTransientError(err) || attempt === 2) {
+          if (user.emailVerified && this.isTransientError(err)) {
+            return true;
+          }
+          throw err;
+        }
+        await this.delay(400 * (attempt + 1));
+      }
     }
-    if (!user.emailVerified) {
-      return false;
-    }
-    const tokenResult = await user.getIdTokenResult();
-    if (!tokenResult.claims?.email_verified) {
-      await user.getIdToken(true);
-    }
-    return true;
+    return user.emailVerified;
   }
 
   private async createUserProfileDoc(
@@ -452,6 +712,8 @@ class AuthService {
     const trialEndsMs = Date.now() + TRIAL_DAYS * DAY_MS;
     const trialEndsAt = Timestamp.fromMillis(trialEndsMs);
     const email = (user.email || '').trim().toLowerCase();
+    const initialSessionId = this.generateSessionId();
+    this.saveLocalSessionId(user.uid, initialSessionId);
 
     try {
       await setDoc(userRef, {
@@ -462,6 +724,8 @@ class AuthService {
         crm: profile.isStudent ? '' : profile.crm.slice(0, 40),
         subscriptionStatus: 'trial',
         trialEndsAt,
+        activeSessionId: initialSessionId,
+        sessionUpdatedAt: serverTimestamp(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -469,6 +733,7 @@ class AuthService {
       handleFirestoreError(error, OperationType.CREATE, path);
     }
 
+    this.pendingSessionClaim = false;
     this.clearPendingProfile(user.uid);
 
     return {
@@ -486,44 +751,78 @@ class AuthService {
     lang: AppLanguage = 'pt',
     forceRefresh = false
   ): Promise<BillingStatusSnapshot> {
-    const token = await this.getIdToken();
+    let token = await this.getIdToken();
     if (!token) {
-      throw new Error(
+      const authError = new Error(
         tr(
           lang,
           'Sua sessão expirou. Faça login novamente.',
           'Your session expired. Please sign in again.',
           'Su sesión expiró. Inicie sesión nuevamente.'
         )
-      );
+      ) as Error & { status?: number };
+      authError.status = 401;
+      throw authError;
     }
 
-    const res = await fetch(
-      `/api/billing/status?language=${encodeURIComponent(lang)}${forceRefresh ? '&refresh=1' : ''}`,
-      {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      }
-    );
+    const url = `/api/billing/status?language=${encodeURIComponent(lang)}${forceRefresh ? '&refresh=1' : ''}`;
+    let lastError: unknown;
 
-    const data = (await res.json().catch(() => ({}))) as Partial<BillingStatusSnapshot> & {
-      error?: string;
-    };
-    if (!res.ok) {
-      throw new Error(
-        data.error ||
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch(url, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          signal: AbortSignal.timeout(10_000),
+        });
+
+        if (res.status === 401 && attempt === 0 && auth.currentUser) {
+          const refreshed = await this.getIdToken(true);
+          if (refreshed) {
+            token = refreshed;
+            continue;
+          }
+        }
+
+        const data = (await res.json().catch(() => ({}))) as Partial<BillingStatusSnapshot> & {
+          error?: string;
+        };
+        if (!res.ok) {
+          const httpError = new Error(
+            data.error ||
+              tr(
+                lang,
+                'Não foi possível verificar o status da assinatura.',
+                'Unable to verify subscription status.',
+                'No fue posible verificar el estado de la suscripción.'
+              )
+          ) as Error & { status?: number };
+          httpError.status = res.status;
+          throw httpError;
+        }
+
+        return data as BillingStatusSnapshot;
+      } catch (err) {
+        lastError = err;
+        if (!this.isTransientError(err) || attempt === 2) {
+          throw err;
+        }
+        await this.delay(500 * (attempt + 1));
+      }
+    }
+
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(
           tr(
             lang,
             'Não foi possível verificar o status da assinatura.',
             'Unable to verify subscription status.',
             'No fue posible verificar el estado de la suscripción.'
           )
-      );
-    }
-
-    return data as BillingStatusSnapshot;
+        );
   }
 
   public async createStripeCheckout(
@@ -717,6 +1016,7 @@ class AuthService {
     lang: AppLanguage = 'pt',
     forceBillingRefresh = true
   ): Promise<AuthBootstrapState> {
+    await auth.authStateReady();
     const user = auth.currentUser;
     if (!user) return { status: 'signed_out' };
     return this.resolveSignedInUser(user, lang, forceBillingRefresh);
@@ -729,6 +1029,8 @@ class AuthService {
   ): Promise<AuthBootstrapState> {
     const verified = await this.ensureFreshVerifiedToken(user);
     if (!verified) {
+      this.pendingSessionClaim = false;
+      this.clearCachedSession(user.uid);
       return {
         status: 'pending_verification',
         email: user.email || '',
@@ -738,21 +1040,48 @@ class AuthService {
     const path = `users/${user.uid}`;
     const userRef = doc(db, 'users', user.uid);
     let snap;
-    try {
-      snap = await getDoc(userRef);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, path);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        snap = await getDoc(userRef);
+        break;
+      } catch (error) {
+        if (!this.isTransientError(error) || attempt === 2) {
+          handleFirestoreError(error, OperationType.GET, path);
+        }
+        await this.delay(450 * (attempt + 1));
+      }
     }
 
     let account: PhysicianAccount | null = null;
-    if (snap.exists()) {
-      account = this.mapDocToAccount(user.uid, snap.data() as FirestoreUserProfileDoc);
+    if (snap && snap.exists()) {
+      const profileData = snap.data() as FirestoreUserProfileDoc;
+      account = this.mapDocToAccount(user.uid, profileData);
       this.clearPendingProfile(user.uid);
+
+      const remoteSessionId =
+        typeof profileData.activeSessionId === 'string' &&
+        profileData.activeSessionId.length >= 16
+          ? profileData.activeSessionId
+          : null;
+
+      if (this.inFlightClaim?.uid === user.uid) {
+        await this.inFlightClaim.promise;
+      } else if (this.pendingSessionClaim || !remoteSessionId) {
+        this.pendingSessionClaim = false;
+        await this.claimActiveSessionForUser(user.uid);
+      } else {
+        const localSessionId = this.getLocalSessionId(user.uid);
+        if (!localSessionId || localSessionId !== remoteSessionId) {
+          return this.forceSignOutSessionReplaced(user.uid, lang);
+        }
+      }
     } else {
       const pending = this.readPendingProfile(user.uid);
       if (pending) {
         account = await this.createUserProfileDoc(user, pending);
       } else {
+        this.pendingSessionClaim = false;
+        this.clearCachedSession(user.uid);
         return {
           status: 'needs_profile_completion',
           email: user.email || '',
@@ -765,6 +1094,16 @@ class AuthService {
     try {
       billing = await this.fetchBillingStatus(lang, forceBillingRefresh);
     } catch (err) {
+      if (this.isTransientError(err)) {
+        const cachedSession = this.readCachedSession(user.uid);
+        if (cachedSession) {
+          return {
+            status: 'authenticated',
+            session: cachedSession,
+          };
+        }
+      }
+
       const preview: ExpiredAccountPreview = {
         id: account.id,
         name: account.name,
@@ -790,6 +1129,7 @@ class AuthService {
 
     if (billing.stripeConfigured) {
       if (!billing.hasAccess) {
+        this.clearCachedSession(user.uid);
         const preview: ExpiredAccountPreview = {
           id: account.id,
           name: account.name,
@@ -820,19 +1160,22 @@ class AuthService {
       }
 
       this.requestDurableStorage();
+      const session = this.toSession(
+        account,
+        billing.subscriptionStatus,
+        billing.daysRemaining,
+        billing
+      );
+      this.saveCachedSession(user.uid, session);
       return {
         status: 'authenticated',
-        session: this.toSession(
-          account,
-          billing.subscriptionStatus,
-          billing.daysRemaining,
-          billing
-        ),
+        session,
       };
     }
 
     const { status, daysRemaining } = this.evaluateAccountStatus(account);
     if (status === 'expired') {
+      this.clearCachedSession(user.uid);
       if (account.subscriptionStatus !== 'expired') {
         try {
           await updateDoc(userRef, {
@@ -864,9 +1207,11 @@ class AuthService {
     }
 
     this.requestDurableStorage();
+    const session = this.toSession(account, status, daysRemaining);
+    this.saveCachedSession(user.uid, session);
     return {
       status: 'authenticated',
-      session: this.toSession(account, status, daysRemaining),
+      session,
     };
   }
 
@@ -875,30 +1220,176 @@ class AuthService {
     onStateChange: (state: AuthBootstrapState) => void,
     onError?: (error: unknown) => void
   ): () => void {
-    return onAuthStateChanged(auth, async (firebaseUser) => {
+    let disposed = false;
+    let revalidateTimer: ReturnType<typeof setTimeout> | null = null;
+    let onlineHandler: (() => void) | null = null;
+    let unsubscribeSessionWatch: (() => void) | null = null;
+    let watchedUid: string | null = null;
+
+    const cleanupRetryListeners = () => {
+      if (revalidateTimer !== null) {
+        clearTimeout(revalidateTimer);
+        revalidateTimer = null;
+      }
+      if (onlineHandler && typeof window !== 'undefined') {
+        window.removeEventListener('online', onlineHandler);
+        onlineHandler = null;
+      }
+    };
+
+    const cleanupSessionWatcher = () => {
+      if (unsubscribeSessionWatch) {
+        unsubscribeSessionWatch();
+        unsubscribeSessionWatch = null;
+      }
+      watchedUid = null;
+    };
+
+    const attachSingleSessionWatcher = (uid: string) => {
+      if (disposed || watchedUid === uid) return;
+      cleanupSessionWatcher();
+      watchedUid = uid;
+
+      const path = `users/${uid}`;
+      const userRef = doc(db, 'users', uid);
+
+      unsubscribeSessionWatch = onSnapshot(
+        userRef,
+        (snapshot) => {
+          if (disposed || !snapshot.exists() || snapshot.metadata.hasPendingWrites) {
+            return;
+          }
+          if (this.pendingSessionClaim || this.inFlightClaim?.uid === uid) {
+            return;
+          }
+
+          const data = snapshot.data() as Partial<FirestoreUserProfileDoc>;
+          const remoteSessionId =
+            typeof data.activeSessionId === 'string' && data.activeSessionId.length >= 16
+              ? data.activeSessionId
+              : null;
+          const localSessionId = this.getLocalSessionId(uid);
+
+          if (remoteSessionId && localSessionId && remoteSessionId !== localSessionId) {
+            cleanupSessionWatcher();
+            void this.forceSignOutSessionReplaced(uid, lang).then((signedOutState) => {
+              if (!disposed) {
+                onStateChange(signedOutState);
+              }
+            });
+          }
+        },
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.GET, path);
+          } catch (formattedErr) {
+            if (!this.isTransientError(error) && onError) {
+              onError(formattedErr);
+            }
+          }
+        }
+      );
+    };
+
+    const scheduleRevalidation = (uid: string) => {
+      cleanupRetryListeners();
+      const runRevalidate = async () => {
+        cleanupRetryListeners();
+        if (disposed || auth.currentUser?.uid !== uid) return;
+        try {
+          const fresh = await this.resolveSignedInUser(auth.currentUser, lang);
+          if (!disposed) {
+            if (fresh.status === 'authenticated' || fresh.status === 'expired') {
+              attachSingleSessionWatcher(uid);
+            } else {
+              cleanupSessionWatcher();
+            }
+            onStateChange(fresh);
+          }
+        } catch {
+          // keep current cached session until next restart/network recovery
+        }
+      };
+
+      if (typeof window !== 'undefined') {
+        onlineHandler = () => {
+          void runRevalidate();
+        };
+        window.addEventListener('online', onlineHandler, { once: true });
+      }
+      revalidateTimer = setTimeout(() => {
+        void runRevalidate();
+      }, 5000);
+    };
+
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      cleanupRetryListeners();
+
       if (!firebaseUser) {
-        onStateChange({ status: 'signed_out' });
+        cleanupSessionWatcher();
+        const notice = this.consumePendingSignedOutNotice();
+        onStateChange(notice ? { status: 'signed_out', notice } : { status: 'signed_out' });
         return;
       }
 
       try {
         const state = await this.resolveSignedInUser(firebaseUser, lang);
-        onStateChange(state);
+        if (!disposed) {
+          if (state.status === 'authenticated' || state.status === 'expired') {
+            attachSingleSessionWatcher(firebaseUser.uid);
+          } else {
+            cleanupSessionWatcher();
+          }
+          onStateChange(state);
+        }
       } catch (err) {
         if (onError) {
           onError(err);
         } else {
           console.error('Erro ao carregar perfil Firebase:', err);
         }
-        onStateChange({ status: 'signed_out' });
+
+        if (this.isPermanentAuthError(err)) {
+          cleanupSessionWatcher();
+          this.clearCachedSession(firebaseUser.uid);
+          this.clearLocalSessionId(firebaseUser.uid);
+          await signOut(auth).catch(() => undefined);
+          if (!disposed) {
+            onStateChange({ status: 'signed_out' });
+          }
+          return;
+        }
+
+        const cachedSession = this.readCachedSession(firebaseUser.uid);
+        if (cachedSession && (firebaseUser.emailVerified || !this.isTransientError(err))) {
+          if (!disposed) {
+            attachSingleSessionWatcher(firebaseUser.uid);
+            onStateChange({ status: 'authenticated', session: cachedSession });
+          }
+          scheduleRevalidation(firebaseUser.uid);
+          return;
+        }
+
+        cleanupSessionWatcher();
+        if (!disposed) {
+          onStateChange({ status: 'signed_out' });
+        }
       }
     });
+
+    return () => {
+      disposed = true;
+      cleanupRetryListeners();
+      cleanupSessionWatcher();
+      unsubscribe();
+    };
   }
 
-  public async getIdToken(): Promise<string | null> {
+  public async getIdToken(forceRefresh = false): Promise<string | null> {
+    await auth.authStateReady();
     if (!auth.currentUser) return null;
     try {
-      return await auth.currentUser.getIdToken();
+      return await auth.currentUser.getIdToken(forceRefresh);
     } catch {
       return null;
     }
@@ -924,6 +1415,8 @@ class AuthService {
     }
 
     try {
+      this.pendingSignedOutNotice = null;
+      this.pendingSessionClaim = true;
       const credential = await signInWithEmailAndPassword(auth, normalizedEmail, password);
       const state = await this.resolveSignedInUser(credential.user, lang);
 
@@ -980,6 +1473,7 @@ class AuthService {
         ),
       };
     } catch (error) {
+      this.pendingSessionClaim = false;
       const code = error instanceof FirebaseError ? error.code : '';
       return {
         ok: false,
@@ -1183,6 +1677,7 @@ class AuthService {
     }
 
     await user.getIdToken(true);
+    this.pendingSessionClaim = true;
     const state = await this.resolveSignedInUser(user, lang);
 
     if (state.status === 'authenticated') {
@@ -1297,6 +1792,13 @@ class AuthService {
   }
 
   public async logout(): Promise<void> {
+    this.pendingSessionClaim = false;
+    this.pendingSignedOutNotice = null;
+    const uid = auth.currentUser?.uid;
+    if (uid) {
+      this.clearCachedSession(uid);
+      this.clearLocalSessionId(uid);
+    }
     await signOut(auth);
   }
 }

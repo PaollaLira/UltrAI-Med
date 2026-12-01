@@ -1,6 +1,6 @@
 export type SubscriptionStatus = 'trial' | 'active' | 'expired';
 
-export type BillingPhase = 'trial' | 'month1_activation' | 'recurring_monthly' | 'none';
+type BillingPhase = 'trial' | 'month1_activation' | 'recurring_monthly' | 'none';
 
 export type BillingRegion = 'br' | 'latam' | 'us' | 'eu';
 
@@ -85,7 +85,7 @@ export type RegisterResult =
   | { ok: false; message: string };
 
 export type AuthBootstrapState =
-  | { status: 'signed_out' }
+  | { status: 'signed_out'; notice?: string }
   | { status: 'pending_verification'; email: string }
   | { status: 'needs_profile_completion'; email: string; defaultName: string }
   | { status: 'expired'; account: ExpiredAccountPreview; message: string }

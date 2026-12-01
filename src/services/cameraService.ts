@@ -58,9 +58,8 @@ class CameraService {
     try {
       this.torchState = !this.torchState;
       // applyConstraints com torch (suportado no Chrome Android e Safari iOS recente)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (track as any).applyConstraints({
-        advanced: [{ torch: this.torchState }],
+      await track.applyConstraints({
+        advanced: [{ torch: this.torchState } as MediaTrackConstraintSet],
       });
       return this.torchState;
     } catch (err) {

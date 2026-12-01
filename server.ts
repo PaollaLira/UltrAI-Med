@@ -1,6 +1,5 @@
 import "dotenv/config";
-import express from "express";
-import type { NextFunction, Request, Response } from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer as createHttpServer } from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -214,7 +213,7 @@ function getStripeClient(): Stripe | null {
     return null;
   }
   if (!cachedStripeClient || cachedStripeSecretKey !== key) {
-    cachedStripeClient = new Stripe(key);
+    cachedStripeClient = new Stripe(key, { timeout: 10_000 });
     cachedStripeSecretKey = key;
     cachedStripePricesByRegion.clear();
     ensureStripePricesPromises.clear();
@@ -1208,6 +1207,83 @@ async function requireVerifiedFirebaseUser(
   }
 }
 
+const ACTIVE_SESSION_CACHE_TTL_MS = 30_000;
+const activeSessionCache = new Map<string, { sessionId: string | null; cachedAt: number }>();
+
+async function fetchActiveSessionIdFromFirestore(
+  uid: string,
+  idToken: string
+): Promise<string | null> {
+  const projectId = firebaseConfig.projectId;
+  const databaseId = firebaseConfig.firestoreDatabaseId || "(default)";
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(databaseId)}/documents/users/${encodeURIComponent(
+    uid
+  )}?mask.fieldPaths=activeSessionId`;
+
+  const response = await fetch(url, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+    signal: AbortSignal.timeout(4000),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Firestore session check failed (${response.status})`);
+  }
+
+  const docJson = (await response.json()) as {
+    fields?: {
+      activeSessionId?: { stringValue?: string };
+    };
+  };
+  const remoteSessionId = docJson.fields?.activeSessionId?.stringValue;
+  const normalized =
+    typeof remoteSessionId === "string" && remoteSessionId.length >= 16
+      ? remoteSessionId
+      : null;
+
+  activeSessionCache.set(uid, { sessionId: normalized, cachedAt: Date.now() });
+  if (activeSessionCache.size > 2000) {
+    const cutoff = Date.now() - ACTIVE_SESSION_CACHE_TTL_MS;
+    for (const [k, entry] of activeSessionCache.entries()) {
+      if (entry.cachedAt < cutoff) activeSessionCache.delete(k);
+    }
+  }
+  return normalized;
+}
+
+async function verifySingleActiveSession(
+  uid: string,
+  idToken: string,
+  headerSessionId: string | undefined
+): Promise<boolean> {
+  const claimed = typeof headerSessionId === "string" ? headerSessionId.trim() : "";
+  if (!claimed || !/^[a-zA-Z0-9_-]{16,64}$/.test(claimed)) {
+    return true;
+  }
+
+  const now = Date.now();
+  const cached = activeSessionCache.get(uid);
+  if (
+    cached &&
+    now - cached.cachedAt < ACTIVE_SESSION_CACHE_TTL_MS &&
+    cached.sessionId === claimed
+  ) {
+    return true;
+  }
+
+  try {
+    const remoteSessionId = await fetchActiveSessionIdFromFirestore(uid, idToken);
+    return !remoteSessionId || remoteSessionId === claimed;
+  } catch {
+    // Fail open on transient Firestore REST errors; client onSnapshot still enforces real-time kickout
+    return true;
+  }
+}
+
 async function fetchUserAccessFromFirestore(
   uid: string,
   idToken: string
@@ -1259,10 +1335,20 @@ async function fetchUserAccessFromFirestore(
       subscriptionStatus?: { stringValue?: string };
       trialEndsAt?: { timestampValue?: string };
       subscriptionEndsAt?: { timestampValue?: string };
+      activeSessionId?: { stringValue?: string };
     };
   };
 
   const fields = docJson.fields || {};
+  const remoteSessionId = fields.activeSessionId?.stringValue;
+  activeSessionCache.set(uid, {
+    sessionId:
+      typeof remoteSessionId === "string" && remoteSessionId.length >= 16
+        ? remoteSessionId
+        : null,
+    cachedAt: now,
+  });
+
   const rawStatus = fields.subscriptionStatus?.stringValue;
   const trialEndsIso = fields.trialEndsAt?.timestampValue;
   const subscriptionEndsIso = fields.subscriptionEndsAt?.timestampValue;
@@ -1323,6 +1409,28 @@ async function requireActiveSubscriptionOrTrial(
           : lang === "es"
           ? "Autenticación requerida."
           : "Autenticação necessária.",
+    });
+    return;
+  }
+
+  const headerSessionId =
+    typeof req.headers["x-session-id"] === "string"
+      ? req.headers["x-session-id"]
+      : undefined;
+  const isSessionCurrent = await verifySingleActiveSession(
+    authUser.uid,
+    idToken,
+    headerSessionId
+  );
+  if (!isSessionCurrent) {
+    res.status(401).json({
+      code: "SESSION_REPLACED",
+      error:
+        lang === "en"
+          ? "Your account was signed in on another device. Only one active login at a time is allowed."
+          : lang === "es"
+          ? "Su cuenta se inició en otro dispositivo. Solo se permite una sesión activa a la vez."
+          : "Sua conta foi conectada em outro dispositivo. Apenas um login ativo por vez é permitido.",
     });
     return;
   }
@@ -1407,8 +1515,20 @@ async function requireActiveSubscriptionOrTrial(
   }
 }
 
+function resolveConfiguredGeminiKey(): string {
+  const paidKey = process.env.GEMINI_PAID_API_KEY?.trim();
+  if (paidKey && paidKey !== "MY_GEMINI_PAID_API_KEY") {
+    return paidKey;
+  }
+  const defaultKey = process.env.GEMINI_API_KEY?.trim();
+  if (defaultKey && defaultKey !== "MY_GEMINI_API_KEY") {
+    return defaultKey;
+  }
+  return "";
+}
+
 function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = resolveConfiguredGeminiKey();
   if (!apiKey) {
     throw new Error(
       "GEMINI_API_KEY não configurada. Configure a chave no painel Settings > Secrets."
@@ -1436,8 +1556,10 @@ function parseDataUrl(dataUrl: string): { mimeType: string; data: string } | nul
 const PRIMARY_CLINICAL_MODEL = "gemini-4-hydrogen";
 const FALLBACK_FAST_MODEL = "gemini-3.1-flash-lite";
 
-// Tracks models whose daily free-tier quota was exhausted so requests fail over immediately
+// Tracks models whose daily free-tier quota was exhausted or unsupported (hard skip)
 const modelQuotaCooldownUntil = new Map<string, number>();
+// Tracks models experiencing transient 503/timeout overload (soft deprioritize only for 20s)
+const modelTransientOverloadUntil = new Map<string, number>();
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -1496,6 +1618,16 @@ function isModelInCooldown(model: string): boolean {
   return true;
 }
 
+function isModelTransientlyOverloaded(model: string): boolean {
+  const until = modelTransientOverloadUntil.get(model);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    modelTransientOverloadUntil.delete(model);
+    return false;
+  }
+  return true;
+}
+
 function markModelQuotaCooldown(model: string, err: unknown): void {
   const delaySecs = parseRetryDelaySeconds(err);
   const cooldownMs = delaySecs
@@ -1504,7 +1636,30 @@ function markModelQuotaCooldown(model: string, err: unknown): void {
   modelQuotaCooldownUntil.set(model, Date.now() + cooldownMs);
 }
 
+function markTransientModelCooldown(model: string, durationMs = 20_000): void {
+  const targetUntil = Date.now() + durationMs;
+  const existing = modelTransientOverloadUntil.get(model) ?? 0;
+  if (targetUntil > existing) {
+    modelTransientOverloadUntil.set(model, targetUntil);
+  }
+}
+
+function isTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const anyErr = err as { name?: string; message?: string };
+  const name = String(anyErr.name || "");
+  const msg = String(anyErr.message || "");
+  return (
+    name === "TimeoutError" ||
+    name === "AbortError" ||
+    /timed out|timeout|aborted due to timeout|ETIMEDOUT/i.test(msg)
+  );
+}
+
 function isRetryableGeminiError(err: unknown): boolean {
+  if (isTimeoutError(err)) {
+    return true;
+  }
   const code = getErrorStatusCode(err);
   if (code === 503 || code === 502 || code === 504 || code === 429) {
     return true;
@@ -1522,6 +1677,18 @@ function formatFriendlyGeminiError(
   const lang: AppLang = language === "en" || language === "es" ? language : "pt";
   const code = getErrorStatusCode(err);
   const rawMsg = err instanceof Error ? err.message : String(err || "");
+
+  if (isTimeoutError(err)) {
+    return {
+      statusCode: 504,
+      message:
+        lang === "en"
+          ? "The AI service took too long to respond. Please try again."
+          : lang === "es"
+          ? "El servicio de IA tardó demasiado en responder. Inténtelo de nuevo."
+          : "O serviço de IA demorou além do esperado para responder. Tente novamente.",
+    };
+  }
 
   if (
     code === 503 ||
@@ -1604,61 +1771,91 @@ async function generateWithRetryAndFallback(params: {
   contents: Parameters<GoogleGenAI["models"]["generateContent"]>[0]["contents"];
   config?: Parameters<GoogleGenAI["models"]["generateContent"]>[0]["config"];
   fallbackConfig?: Parameters<GoogleGenAI["models"]["generateContent"]>[0]["config"];
+  timeoutMs?: number;
+  retryBudgetMs?: number;
 }) {
-  const { ai, primaryModel, fallbackModel, contents, config, fallbackConfig } =
-    params;
+  const {
+    ai,
+    primaryModel,
+    fallbackModel,
+    contents,
+    config,
+    fallbackConfig,
+    timeoutMs = 22_000,
+    retryBudgetMs = 15_000,
+  } = params;
 
+  const hasDistinctFallback = Boolean(fallbackModel && fallbackModel !== primaryModel);
   const candidates: Array<{
     model: string;
     cfg: typeof config;
-    attempts: number;
-  }> = [{ model: primaryModel, cfg: config, attempts: 2 }];
+  }> = [{ model: primaryModel, cfg: config }];
 
-  if (fallbackModel && fallbackModel !== primaryModel) {
+  if (hasDistinctFallback && fallbackModel) {
     candidates.push({
       model: fallbackModel,
       cfg: fallbackConfig ?? config,
-      attempts: 2,
     });
   }
 
-  // Prefer non-cooled-down model first so exhausted free-tier models aren't retried repeatedly
-  const activeModels = candidates.filter((c) => !isModelInCooldown(c.model));
-  const modelsToTry =
-    activeModels.length > 0 ? activeModels : [candidates[candidates.length - 1]];
+  // Hard-exclude only daily-exhausted/unsupported models; keep transiently overloaded models sorted last
+  const availableModels = candidates.filter((c) => !isModelInCooldown(c.model));
+  const pool =
+    availableModels.length > 0
+      ? availableModels
+      : [candidates[candidates.length - 1]];
 
+  const healthyFirst = pool.filter((c) => !isModelTransientlyOverloaded(c.model));
+  const overloadedLast = pool.filter((c) => isModelTransientlyOverloaded(c.model));
+  const orderedModels = [...healthyFirst, ...overloadedLast];
+
+  const overallStart = Date.now();
   let lastError: unknown;
 
-  for (const target of modelsToTry) {
-    for (let attempt = 1; attempt <= target.attempts; attempt++) {
+  for (let pass = 1; pass <= 2; pass++) {
+    let anyFastRetryable = false;
+    const passCandidates = orderedModels.filter((c) => !isModelInCooldown(c.model));
+    const targets = passCandidates.length > 0 ? passCandidates : orderedModels;
+
+    for (const target of targets) {
+      const startedAt = Date.now();
       try {
         const response = await ai.models.generateContent({
           model: target.model,
           contents,
-          config: target.cfg,
+          config: {
+            ...(target.cfg ?? {}),
+            abortSignal: AbortSignal.timeout(timeoutMs),
+          },
         });
+        modelTransientOverloadUntil.delete(target.model);
+        const elapsedMs = Date.now() - startedAt;
+        if (elapsedMs > 5000) {
+          console.info(`Gemini response (${target.model}) completed in ${elapsedMs}ms`);
+        }
         return response;
       } catch (err: unknown) {
         lastError = err;
-        const dailyExhausted = isDailyQuotaExhausted(err);
-        if (dailyExhausted) {
+        const elapsedMs = Date.now() - startedAt;
+
+        if (isDailyQuotaExhausted(err)) {
           markModelQuotaCooldown(target.model, err);
           console.info(
-            `Model ${target.model} reached daily quota; switching to fallback if available.`
+            `Model ${target.model} reached daily quota (${elapsedMs}ms); switching to fallback if available.`
           );
-          break;
+          continue;
         }
 
         const errMsg = err instanceof Error ? err.message : String(err || "");
         const modelNotAvailable =
           getErrorStatusCode(err) === 404 ||
           /NOT_FOUND|is not found|not supported for generateContent/i.test(errMsg);
-        if (modelNotAvailable && target !== modelsToTry[modelsToTry.length - 1]) {
+        if (modelNotAvailable) {
           markModelQuotaCooldown(target.model, err);
           console.info(
             `Model ${target.model} unavailable for this endpoint; switching to fallback.`
           );
-          break;
+          continue;
         }
 
         const retryable = isRetryableGeminiError(err);
@@ -1666,17 +1863,25 @@ async function generateWithRetryAndFallback(params: {
           throw err;
         }
 
-        if (attempt < target.attempts) {
-          const delayMs = 600 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 200);
-          await sleep(delayMs);
-        } else {
-          console.warn(
-            `Gemini call failed after retries (model=${target.model}):`,
-            err instanceof Error ? err.message : err
-          );
+        const timedOut = isTimeoutError(err);
+        markTransientModelCooldown(target.model, timedOut ? 30_000 : 15_000);
+        console.warn(
+          `Gemini ${target.model} ${timedOut ? "timed out" : "overloaded"} (${elapsedMs}ms, pass ${pass}).`
+        );
+
+        if (!timedOut) {
+          anyFastRetryable = true;
         }
       }
     }
+
+    const totalElapsed = Date.now() - overallStart;
+    if (pass === 1 && anyFastRetryable && totalElapsed < retryBudgetMs) {
+      const jitterWaitMs = 650 + Math.floor(Math.random() * 450);
+      await sleep(jitterWaitMs);
+      continue;
+    }
+    break;
   }
 
   throw lastError;
@@ -2458,6 +2663,8 @@ Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o sche
         primaryModel: primaryExamModel,
         fallbackModel: fallbackExamModel,
         contents: { parts },
+        timeoutMs: isImageAnalysis ? 28_000 : 18_000,
+        retryBudgetMs: isImageAnalysis ? 18_000 : 12_000,
         config: isImageAnalysis
           ? {
               systemInstruction,
@@ -2608,7 +2815,7 @@ Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o sche
         }
 
         const ai = getAiClient();
-      const isFast = modelMode === "fast";
+      const isFast = modelMode !== "reasoning";
       const selectedModel = isFast
         ? FALLBACK_FAST_MODEL
         : PRIMARY_CLINICAL_MODEL;
@@ -2625,11 +2832,11 @@ YOUR ROLE & STRICT MEDICAL LITERATURE SCOPE:
 - Answer clinical questions during scanning and reporting (TI-RADS, BI-RADS USG, Bosniak, normal anatomical measurements, differential diagnoses, urgent management, contrast contraindications) and cite the supporting guideline or reference author briefly when relevant.
 - When an ultrasound image is attached, concisely describe visible sonographic findings (structures, echogenicity, margins, acoustic shadowing/enhancement, fluid, Doppler) and diagnostic impression.
 - PLAIN CLEAN TEXT (NO MARKDOWN): Write strictly in clean plain text. NEVER use asterisks (* or **), hashtags (#), or backticks for formatting; for lists, use simple bullet dots (•) or dashes (-).
-- BE CONCISE AND DIRECT: Even in Clinical Reasoning mode, keep replies brief and scannable (max ~120-180 words or 3-5 short bullet points). Skip long introductions or verbose theory unless the physician explicitly asks for a deep dive.${
-            isFast
-              ? "\n- FAST CONSULT MODE: Maintain 100% clinical consistency with the active report and any prior reasoning in the conversation (do NOT alter diagnoses or recommendations), delivering the direct conclusion in 2-3 ultra-short bullet points (max ~80-100 words)."
-              : ""
-          }
+${
+  isFast
+    ? `- FAST CONSULT MODE (DEFAULT — MANDATORY): Deliver an ultra-direct, telegraphic answer RIGHT on your first response — AT MOST 2 to 3 single-line bullet points (max ~45 to 65 words total). Go straight to the clinical conclusion, criterion, or management without introductions, restating the question, or explanatory paragraphs (expand only if the physician asks or switches to Clinical Reasoning). Stay 100% consistent with the active report and conversation.`
+    : `- CLINICAL REASONING MODE: Be concise, practical, and structured (max ~120 to 180 words or 3 to 5 objective bullet points). Skip long introductions or verbose theory unless the physician explicitly asks for a deep dive.`
+}
 - Maintain an objective, collaborative medical tone strictly in English.
 
 ACTIVE PATIENT CLINICAL CONTEXT:
@@ -2644,11 +2851,11 @@ TU ROL Y RESTRICCIÓN ESTRICTA A LITERATURA MÉDICA:
 - Responde dudas clínicas durante el examen (TI-RADS, BI-RADS USG, Bosniak, medidas normales, diagnósticos diferenciales, conducta de urgencia, contraindicaciones de contraste) citando brevemente la guía o autor de referencia cuando proceda.
 - Cuando se envíe una imagen ecográfica, describe de forma breve los hallazgos visibles y la impresión diagnóstica probable.
 - TEXTO LIMPIO SIN MARKDOWN: Redacta exclusivamente en texto plano limpio. NUNCA uses asteriscos (* o **), almohadillas (#) ni comillas invertidas; para listas usa solo viñetas simples (•) o guiones (-).
-- SÉ CONCISO Y DIRECTO: Incluso en el modo Razonamiento Clínico, entrega respuestas breves y objetivas (máximo ~120-180 palabras o 3-5 viñetas cortas), sin introducciones largas ni explicaciones prolijas, salvo que el médico pida ampliar.${
-            isFast
-              ? "\n- MODO CONSULTA RÁPIDA: Mantén 100% de coherencia clínica con el informe activo y con el razonamiento previo de la conversación (sin cambiar diagnósticos ni conductas), entregando la síntesis directa en 2-3 puntos muy breves (máx. ~80-100 palabras)."
-              : ""
-          }
+${
+  isFast
+    ? `- MODO CONSULTA RÁPIDA (PREDETERMINADO — OBLIGATORIO): Entrega YA en tu primera respuesta una síntesis ultradirecta y telegráfica — COMO MÁXIMO 2 a 3 viñetas cortas de 1 línea cada una (máx. ~45 a 65 palabras en total). Ve directo a la conclusión clínica, criterio o conducta, sin introducciones, sin repetir la pregunta y sin párrafos extensos (amplía solo si el médico pide detalles o cambia a Razonamiento Clínico). Mantén 100% de coherencia con el informe activo y la conversación.`
+    : `- MODO RAZONAMIENTO CLÍNICO: Sé conciso, práctico y estructurado (máximo ~120 a 180 palabras o 3 a 5 viñetas objetivas), sin introducciones largas ni explicaciones prolijas, salvo que el médico pida ampliar.`
+}
 - Mantener un tono médico objetivo y colaborativo estrictamente en español.
 
 CONTEXTO CLÍNICO ACTIVO DEL PACIENTE:
@@ -2662,11 +2869,11 @@ SEU PAPEL E RESTRIÇÃO ESTRITA À LITERATURA MÉDICA:
 - Responda dúvidas clínicas durante o exame (critérios TI-RADS, BI-RADS USG, Bosniak, medidas anatômicas normais, diagnósticos diferenciais, condutas de urgência e contraindicações de contraste), citando brevemente a diretriz ou autor de referência quando pertinente.
 - Quando uma imagem de ultrassonografia for enviada, descreva de forma objetiva o que é visível (estruturas, ecogenicidade, contornos, sombra/reforço, coleções, Doppler) e a impressão provável.
 - TEXTO LIMPO SEM MARKDOWN: Escreva exclusivamente em texto simples e limpo. NUNCA use asteriscos (* ou **), cerquilhas (#) ou crases para negrito/itálico/títulos; para listas use apenas marcadores simples (•) ou hifens (-).
-- SEJA CONCISO E DIRETO: Mesmo no modo Raciocínio Clínico, responda de forma curta e prática (máximo ~120 a 180 palavras ou 3 a 5 tópicos objetivos), sem introduções longas ou prolixidade — só aprofunde se o médico pedir mais detalhes.${
-            isFast
-              ? "\n- MODO CONSULTA RÁPIDA: Mantenha 100% de consistência clínica com o laudo atual e com o raciocínio já apresentado na conversa (sem alterar diagnósticos ou condutas já alinhadas), entregando a mesma conclusão de forma direta em 2 a 3 tópicos curtíssimos (máx. ~80 a 100 palavras)."
-              : ""
-          }
+${
+  isFast
+    ? `- MODO CONSULTA RÁPIDA (PADRÃO — OBRIGATÓRIO): Entregue JÁ na primeira resposta uma síntese ultra-direta e telegráfica — NO MÁXIMO 2 a 3 tópicos curtos de 1 linha cada (máx. ~45 a 65 palavras no total). Vá direto à conclusão clínica, critério ou conduta, sem introdução, sem repetir a pergunta e sem parágrafos explicativos (só aprofunde se o médico pedir detalhes ou trocar para Raciocínio Clínico). Mantenha 100% de consistência clínica com o laudo atual e a conversa.`
+    : `- MODO RACIOCÍNIO CLÍNICO: Responda de forma clara, estruturada e objetiva (máximo ~120 a 180 palavras ou 3 a 5 tópicos objetivos), sem introduções longas ou prolixidade — só aprofunde se o médico pedir mais detalhes.`
+}
 - Manter tom médico objetivo e colaborativo em português do Brasil.
 
 CONTEXTO CLÍNICO ATIVO DO PACIENTE:
@@ -2674,7 +2881,7 @@ ${contextText}
 ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
 
       // Constrói o histórico multi-turno recente para o Gemini (mantém latência baixa)
-      const recentMessages = messages.slice(-12);
+      const recentMessages = messages.slice(isFast ? -6 : -12);
       const contents = recentMessages.map((turn, idx) => {
         const isLastUserTurn =
           idx === recentMessages.length - 1 && turn.role === "user";
@@ -2702,19 +2909,22 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
         };
       });
 
+      const fastChatConfig = { systemInstruction, seed: 42 };
+      const reasoningChatConfig = {
+        systemInstruction,
+        seed: 42,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      };
+
       const response = await generateWithRetryAndFallback({
         ai,
         primaryModel: selectedModel,
         fallbackModel: isFast ? PRIMARY_CLINICAL_MODEL : FALLBACK_FAST_MODEL,
         contents,
-        config: isFast
-          ? { systemInstruction, seed: 42 }
-          : {
-              systemInstruction,
-              seed: 42,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            },
-        fallbackConfig: { systemInstruction, seed: 42 },
+        timeoutMs: isFast ? 12_000 : 22_000,
+        retryBudgetMs: isFast ? 10_000 : 14_000,
+        config: isFast ? fastChatConfig : reasoningChatConfig,
+        fallbackConfig: isFast ? reasoningChatConfig : fastChatConfig,
       });
 
       const cleanedReply = (response.text || "")

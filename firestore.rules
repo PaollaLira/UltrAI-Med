@@ -11,6 +11,13 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidSessionId(sessionId) {
+      return sessionId is string
+        && sessionId.size() >= 16
+        && sessionId.size() <= 64
+        && sessionId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -52,6 +59,8 @@ service cloud.firestore {
           'trialEndsAt',
           'subscriptionPlan',
           'subscriptionEndsAt',
+          'activeSessionId',
+          'sessionUpdatedAt',
           'createdAt',
           'updatedAt'
         ])
@@ -76,10 +85,12 @@ service cloud.firestore {
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && (!('subscriptionPlan' in data) || data.subscriptionPlan in ['monthly', 'annual'])
-        && (!('subscriptionEndsAt' in data) || data.subscriptionEndsAt is timestamp);
+        && (!('subscriptionEndsAt' in data) || data.subscriptionEndsAt is timestamp)
+        && (!('activeSessionId' in data) || isValidSessionId(data.activeSessionId))
+        && (!('sessionUpdatedAt' in data) || data.sessionUpdatedAt is timestamp);
     }
 
-    // Users collection: Private account & trial/subscription state (PII isolated to owner)
+    // Users collection: Private account, single active session token, & trial/subscription state (PII isolated to owner)
     match /users/{userId} {
       // Only the verified owner can read their own profile; never allow listing or deleting user accounts
       allow get: if isValidId(userId) && isVerifiedOwner(userId);
@@ -92,6 +103,8 @@ service cloud.firestore {
         && isValidUserProfile(incoming())
         && !('subscriptionPlan' in incoming())
         && !('subscriptionEndsAt' in incoming())
+        && (('activeSessionId' in incoming()) == ('sessionUpdatedAt' in incoming()))
+        && (!('sessionUpdatedAt' in incoming()) || incoming().sessionUpdatedAt == request.time)
         && incoming().subscriptionStatus == 'trial'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -129,6 +142,15 @@ service cloud.firestore {
               )
             )
             && incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionStatus', 'updatedAt'])
+          )
+          ||
+          // Action 3: Claim the single active device session (last login wins) without altering subscription state
+          (
+            incoming().subscriptionStatus == existing().subscriptionStatus
+            && 'activeSessionId' in incoming()
+            && 'sessionUpdatedAt' in incoming()
+            && incoming().sessionUpdatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activeSessionId', 'sessionUpdatedAt', 'updatedAt'])
           )
         );
     }

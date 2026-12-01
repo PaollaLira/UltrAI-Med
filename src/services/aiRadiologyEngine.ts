@@ -31,28 +31,68 @@ class AiRadiologyEngine {
       );
     }
 
-    const response = await fetch('/api/analyze-exam', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        patient,
-        exam,
-        inputMode: options.inputMode,
-        imageDataUrl: options.imageDataUrl,
-        customFindingText: options.customFindingText,
-        language: lang,
-      }),
-    });
+    const sessionId = authService.getCurrentActiveSessionId();
+    const requestHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+    if (sessionId) {
+      requestHeaders['X-Session-Id'] = sessionId;
+    }
 
-    const rawBody = await response.text();
+    let response!: Response;
+    let rawBody = '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        response = await fetch('/api/analyze-exam', {
+          method: 'POST',
+          headers: requestHeaders,
+          signal: AbortSignal.timeout(85_000),
+          body: JSON.stringify({
+            patient,
+            exam,
+            inputMode: options.inputMode,
+            imageDataUrl: options.imageDataUrl,
+            customFindingText: options.customFindingText,
+            language: lang,
+          }),
+        });
+      } catch (err: unknown) {
+        const isTimeout =
+          err instanceof DOMException &&
+          (err.name === 'TimeoutError' || err.name === 'AbortError');
+        if (isTimeout) {
+          throw new Error(
+            lang === 'en'
+              ? 'Report generation timed out due to AI service congestion. Please try again.'
+              : lang === 'es'
+              ? 'La generación del informe agotó el tiempo de espera por congestión de la IA. Inténtelo de nuevo.'
+              : 'A geração do laudo excedeu o tempo limite por congestionamento da IA. Tente novamente.'
+          );
+        }
+        throw err;
+      }
+
+      rawBody = await response.text();
+      if (
+        attempt === 0 &&
+        (response.status === 503 || response.status === 502 || response.status === 504)
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 1400));
+        continue;
+      }
+      break;
+    }
+
     let data: { report?: StandardizedRadiologyReport; error?: string; code?: string } = {};
     try {
       data = rawBody ? JSON.parse(rawBody) : {};
     } catch {
       data = {};
+    }
+
+    if (response.status === 401 && data.code === 'SESSION_REPLACED') {
+      void authService.handleRemoteSessionReplaced(lang);
     }
 
     if (!response.ok || !data.report) {

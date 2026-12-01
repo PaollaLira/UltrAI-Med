@@ -46,6 +46,7 @@ export default function App() {
   } | null>(null);
   const [showPaywallUpgrade, setShowPaywallUpgrade] = useState<boolean>(false);
   const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const pendingStripeReturnRef = useRef<{
     checkout?: string | null;
     sessionId?: string | null;
@@ -103,22 +104,31 @@ export default function App() {
       }
     }
 
+    let hadActiveSession = false;
+
     const applyAuthState = (
       authState: Awaited<ReturnType<typeof authService.refreshCurrentUserState>>
     ) => {
       if (authState.status === 'authenticated') {
+        const shouldRefreshData = !hadActiveSession;
+        hadActiveSession = true;
         setSession(authState.session);
         setExpiredStartupAccount(null);
         setPendingVerifyEmail(null);
         setNeedsProfileCompletion(null);
         setPaymentNotice(null);
-        refreshData();
+        setLoginNotice(null);
+        if (shouldRefreshData) {
+          refreshData();
+        }
       } else if (authState.status === 'pending_verification') {
+        hadActiveSession = false;
         setSession(null);
         setExpiredStartupAccount(null);
         setPendingVerifyEmail(authState.email);
         setNeedsProfileCompletion(null);
       } else if (authState.status === 'needs_profile_completion') {
+        hadActiveSession = false;
         setSession(null);
         setExpiredStartupAccount(null);
         setPendingVerifyEmail(null);
@@ -127,15 +137,22 @@ export default function App() {
           defaultName: authState.defaultName,
         });
       } else if (authState.status === 'expired') {
+        hadActiveSession = false;
         setSession(null);
         setExpiredStartupAccount(authState.account);
         setPendingVerifyEmail(null);
         setNeedsProfileCompletion(null);
       } else {
+        hadActiveSession = false;
         setSession(null);
         setExpiredStartupAccount(null);
         setPendingVerifyEmail(null);
         setNeedsProfileCompletion(null);
+        if (authState.notice) {
+          setLoginNotice(authState.notice);
+          setShowPaywallUpgrade(false);
+          setIsChatOpen(false);
+        }
       }
     };
 
@@ -396,7 +413,7 @@ export default function App() {
 
       const report = await aiRadiologyEngine.analyzeExam(updatedExam, patientForAnalysis, {
         inputMode,
-        imageDataUrl: capturedImage || undefined,
+        imageDataUrl: inputMode === 'CAMERA_IMAGE' ? capturedImage || undefined : undefined,
         customFindingText: findingText,
         language: lang,
       });
@@ -661,6 +678,7 @@ export default function App() {
     setNeedsProfileCompletion(null);
     setShowPaywallUpgrade(false);
     setPaymentNotice(null);
+    setLoginNotice(null);
     setIsChatOpen(false);
     setActiveTab('diagnostic');
   };
@@ -694,6 +712,7 @@ export default function App() {
           initialVerifyEmail={pendingVerifyEmail}
           initialDefaultName={needsProfileCompletion?.defaultName}
           initialPaymentNotice={paymentNotice}
+          initialLoginNotice={loginNotice}
           onLogout={handleLogout}
           onCancelUpgrade={() => setShowPaywallUpgrade(false)}
           onAuthenticated={(nextSession) => {
@@ -703,6 +722,7 @@ export default function App() {
             setPendingVerifyEmail(null);
             setNeedsProfileCompletion(null);
             setPaymentNotice(null);
+            setLoginNotice(null);
             setShowPaywallUpgrade(false);
             if (wasLoggedOut) {
               refreshData();

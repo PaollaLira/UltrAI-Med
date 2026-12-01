@@ -443,7 +443,7 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
                         </>
                       )}
                     </button>
-                    {modelMode !== 'reasoning' && msg.text.length > 220 && (
+                    {modelMode !== 'reasoning' && msg.text.length > 360 && (
                       <>
                         <span aria-hidden="true">·</span>
                         <button

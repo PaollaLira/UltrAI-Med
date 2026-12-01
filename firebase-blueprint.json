@@ -55,6 +55,18 @@
           "format": "date-time",
           "description": "System-managed expiration timestamp for an active paid subscription."
         },
+        "activeSessionId": {
+          "type": "string",
+          "description": "Unique identifier of the single currently authorized active device session (last login wins).",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when activeSessionId was last claimed by a login."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

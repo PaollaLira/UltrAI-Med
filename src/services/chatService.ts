@@ -36,33 +36,73 @@ export class ChatService {
         }`
       : undefined;
 
-    const response = await fetch('/api/chat', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        messages: params.messages.map((m) => ({
-          role: m.role,
-          text: m.text,
-        })),
-        patient: params.patient,
-        exam: params.exam,
-        reportSummary,
-        imageDataUrl: params.attachImage ? params.imageDataUrl : undefined,
-        attachImage: !!params.attachImage,
-        modelMode: params.modelMode,
-        language: lang,
-      }),
-    });
+    const sessionId = authService.getCurrentActiveSessionId();
+    const requestHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+    if (sessionId) {
+      requestHeaders['X-Session-Id'] = sessionId;
+    }
 
-    const rawBody = await response.text();
-    let data: { reply?: string; error?: string } = {};
+    let response!: Response;
+    let rawBody = '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        response = await fetch('/api/chat', {
+          method: 'POST',
+          headers: requestHeaders,
+          signal: AbortSignal.timeout(50_000),
+          body: JSON.stringify({
+            messages: params.messages.map((m) => ({
+              role: m.role,
+              text: m.text,
+            })),
+            patient: params.patient,
+            exam: params.exam,
+            reportSummary,
+            imageDataUrl: params.attachImage ? params.imageDataUrl : undefined,
+            attachImage: !!params.attachImage,
+            modelMode: params.modelMode,
+            language: lang,
+          }),
+        });
+      } catch (err: unknown) {
+        const isTimeout =
+          err instanceof DOMException &&
+          (err.name === 'TimeoutError' || err.name === 'AbortError');
+        if (isTimeout) {
+          throw new Error(
+            lang === 'en'
+              ? 'The assistant took too long to respond. Please try again.'
+              : lang === 'es'
+              ? 'El asistente tardó demasiado en responder. Inténtelo de nuevo.'
+              : 'O assistente demorou além do esperado para responder. Tente novamente.'
+          );
+        }
+        throw err;
+      }
+
+      rawBody = await response.text();
+      if (
+        attempt === 0 &&
+        (response.status === 503 || response.status === 502 || response.status === 504)
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        continue;
+      }
+      break;
+    }
+
+    let data: { reply?: string; error?: string; code?: string } = {};
     try {
       data = rawBody ? JSON.parse(rawBody) : {};
     } catch {
       data = {};
+    }
+
+    if (response.status === 401 && data.code === 'SESSION_REPLACED') {
+      void authService.handleRemoteSessionReplaced(lang);
     }
 
     if (!response.ok || !data.reply) {
