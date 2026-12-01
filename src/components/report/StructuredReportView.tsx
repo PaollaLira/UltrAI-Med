@@ -43,7 +43,7 @@ export const StructuredReportView: React.FC<StructuredReportViewProps> = ({
       ? 'MD / License 123456'
       : lang === 'es'
       ? 'Matrícula / Col. 123456'
-      : 'CRM/UF 123456';
+      : 'Registro Profissional 123456';
 
   const isStudentAccount = session ? Boolean(session.isStudent) : Boolean(report.isStudent);
   const physicianName =

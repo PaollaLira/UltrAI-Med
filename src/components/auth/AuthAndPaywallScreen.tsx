@@ -129,8 +129,35 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
     }
   }, [initialVerifyEmail]);
 
+  const LOWERCASE_NAME_PARTICLES = new Set([
+    'da',
+    'de',
+    'do',
+    'das',
+    'dos',
+    'e',
+    'del',
+    'la',
+    'las',
+    'los',
+    'y',
+    'van',
+    'von',
+  ]);
+
+  const formatFullNameTitleCase = (raw: string) =>
+    raw
+      .slice(0, 120)
+      .replace(/(^|\s)([^\s]+)/g, (_match, prefix: string, word: string, offset: number) => {
+        const lower = word.toLowerCase();
+        if (offset > 0 && LOWERCASE_NAME_PARTICLES.has(lower)) {
+          return `${prefix}${lower}`;
+        }
+        return `${prefix}${lower.replace(/(^|[-'])([a-z\u00C0-\u024F])/gi, (_m, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`)}`;
+      });
+
   // Register / Profile Completion state
-  const [regName, setRegName] = useState(initialDefaultName);
+  const [regName, setRegName] = useState(() => formatFullNameTitleCase(initialDefaultName));
   const [regIsStudent, setRegIsStudent] = useState(false);
   const [regCrm, setRegCrm] = useState('');
   const [regEmail, setRegEmail] = useState('');
@@ -140,7 +167,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
 
   useEffect(() => {
     if (initialDefaultName && !regName) {
-      setRegName(initialDefaultName);
+      setRegName(formatFullNameTitleCase(initialDefaultName));
     }
   }, [initialDefaultName]);
 
@@ -244,13 +271,9 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
     }
   };
 
-  const normalizeCrmSuffix = (raw: string) =>
-    raw.replace(/^\s*crm\s*[\/\-:\s]*/i, '').toUpperCase().slice(0, 36);
+  const normalizeLicenseId = (raw: string) => raw.slice(0, 40);
 
-  const formatFullCrm = (suffix: string) => {
-    const clean = normalizeCrmSuffix(suffix).trim();
-    return clean ? `CRM/${clean}` : '';
-  };
+  const formatLicenseId = (raw: string) => raw.trim().slice(0, 40);
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -260,8 +283,8 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
     try {
       const res = await authService.register(
         {
-          name: regName,
-          crm: regIsStudent ? '' : formatFullCrm(regCrm),
+          name: formatFullNameTitleCase(regName).trim(),
+          crm: regIsStudent ? '' : formatLicenseId(regCrm),
           isStudent: regIsStudent,
           email: regEmail,
           password: regPassword,
@@ -293,7 +316,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
       }
 
       if (res.reason === 'NEEDS_PROFILE_COMPLETION') {
-        if (res.defaultName) setRegName(res.defaultName);
+        if (res.defaultName) setRegName(formatFullNameTitleCase(res.defaultName));
         setRegError(null);
         setViewMode('complete_profile');
         return;
@@ -336,8 +359,8 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
     try {
       const res = await authService.completeProfile(
         {
-          name: regName,
-          crm: regIsStudent ? '' : formatFullCrm(regCrm),
+          name: formatFullNameTitleCase(regName).trim(),
+          crm: regIsStudent ? '' : formatLicenseId(regCrm),
           isStudent: regIsStudent,
         },
         lang
@@ -814,14 +837,14 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                   <span>
                     {regIsStudent
                       ? tr(
-                          'Ganhe 3 dias grátis completos. Seus documentos identificarão seu perfil como Acadêmico(a) de Medicina (sem CRM).',
-                          'Enjoy 3 full days free. Your reports will display Medical Student status (no license).',
-                          'Disfruta de 3 días gratis completos. Tus documentos mostrarán tu perfil como Estudiante de Medicina (sin matrícula).'
+                          'Ganhe 3 dias grátis completos. Seus documentos identificarão seu perfil como Acadêmico(a) de Medicina.',
+                          'Enjoy 3 full days free. Your reports will display Medical Student status.',
+                          'Disfruta de 3 días gratis completos. Tus documentos mostrarán tu perfil como Estudiante de Medicina.'
                         )
                       : tr(
-                          'Ganhe 3 dias grátis completos. Seu nome e CRM assinam automaticamente seus laudos.',
-                          'Enjoy 3 full days free. Your name & license automatically sign your reports.',
-                          'Disfruta de 3 días gratis completos. Tu nombre y matrícula firman automáticamente tus informes.'
+                          'Ganhe 3 dias grátis completos. Seu nome e registro profissional assinam automaticamente seus laudos.',
+                          'Enjoy 3 full days free. Your name & medical license automatically sign your reports.',
+                          'Disfruta de 3 días gratis completos. Tu nombre y registro profesional firman automáticamente tus informes.'
                         )}
                   </span>
                 </div>
@@ -847,8 +870,9 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                       required
                       minLength={2}
                       maxLength={120}
+                      autoCapitalize="words"
                       value={regName}
-                      onChange={(e) => setRegName(e.target.value)}
+                      onChange={(e) => setRegName(formatFullNameTitleCase(e.target.value))}
                       placeholder={
                         regIsStudent
                           ? tr('Lucas Mendes', 'Alex Taylor', 'Carlos Rivera')
@@ -863,7 +887,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Student / No-CRM checkbox */}
+                {/* Medical Student checkbox */}
                 <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/50 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -882,17 +906,17 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                       <GraduationCap className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400 shrink-0" />
                       <span>
                         {tr(
-                          'Não possuo CRM — sou Acadêmico(a) de Medicina',
-                          'I do not have a medical license — Medical Student',
-                          'No tengo matrícula médica — soy Estudiante de Medicina'
+                          'Sou Acadêmico(a) de Medicina',
+                          'I am a Medical Student',
+                          'Soy Estudiante de Medicina'
                         )}
                       </span>
                     </span>
                     <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                       {tr(
-                        'Define o perfil de estudante de forma fixa no laudo (sem campo CRM).',
-                        'Binds student status permanently on generated reports (without license number).',
-                        'Fija el perfil de estudiante en los informes generados (sin matrícula médica).'
+                        'Define o perfil de Acadêmico(a) de Medicina nos laudos gerados.',
+                        'Displays Medical Student profile on generated reports.',
+                        'Muestra el perfil de Estudiante de Medicina en los informes generados.'
                       )}
                     </span>
                   </div>
@@ -902,25 +926,26 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       {tr(
-                        'CRM / Registro Profissional',
-                        'Medical License / ID',
-                        'Matrícula / Colegiado Médico'
+                        'Registro Profissional / Licença Médica',
+                        'Medical License / Registration ID',
+                        'Registro Profesional / Matrícula Médica'
                       )}
                     </label>
-                    <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus-within:ring-2 focus-within:ring-cyan-500/50 overflow-hidden">
-                      <span className="flex items-center gap-1.5 pl-3 pr-2.5 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 bg-slate-100/90 dark:bg-slate-700/60 border-r border-slate-200 dark:border-slate-700 select-none shrink-0">
-                        <Award className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400" />
-                        <span>CRM/</span>
-                      </span>
+                    <div className="relative">
+                      <Award className="w-4 h-4 text-teal-700 dark:text-cyan-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="text"
                         required={!regIsStudent}
                         minLength={3}
-                        maxLength={36}
+                        maxLength={40}
                         value={regCrm}
-                        onChange={(e) => setRegCrm(normalizeCrmSuffix(e.target.value))}
-                        placeholder="SP 123456"
-                        className="w-full text-sm px-3 py-2 bg-transparent text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none uppercase"
+                        onChange={(e) => setRegCrm(normalizeLicenseId(e.target.value))}
+                        placeholder={tr(
+                          'Ex.: CRM/SP 123456 ou OM 12345',
+                          'e.g. GMC 7654321, NPI 1234567890',
+                          'Ej.: Col. 28/12345, MN 123456'
+                        )}
+                        className="w-full text-sm pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
                       />
                     </div>
                   </div>
@@ -1133,8 +1158,9 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                       required
                       minLength={2}
                       maxLength={120}
+                      autoCapitalize="words"
                       value={regName}
-                      onChange={(e) => setRegName(e.target.value)}
+                      onChange={(e) => setRegName(formatFullNameTitleCase(e.target.value))}
                       className="w-full text-sm pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
                     />
                   </div>
@@ -1151,12 +1177,15 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                     }}
                     className="mt-0.5 rounded border-slate-300 text-teal-700 focus:ring-cyan-500"
                   />
-                  <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                    {tr(
-                      'Não possuo CRM — sou Acadêmico(a) de Medicina',
-                      'I do not have a medical license — Medical Student',
-                      'No tengo matrícula médica — soy Estudiante de Medicina'
-                    )}
+                  <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                    <GraduationCap className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400 shrink-0" />
+                    <span>
+                      {tr(
+                        'Sou Acadêmico(a) de Medicina',
+                        'I am a Medical Student',
+                        'Soy Estudiante de Medicina'
+                      )}
+                    </span>
                   </span>
                 </label>
 
@@ -1164,25 +1193,26 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       {tr(
-                        'CRM / Registro Profissional',
-                        'Medical License / ID',
-                        'Matrícula / Colegiado Médico'
+                        'Registro Profissional / Licença Médica',
+                        'Medical License / Registration ID',
+                        'Registro Profesional / Matrícula Médica'
                       )}
                     </label>
-                    <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus-within:ring-2 focus-within:ring-cyan-500/50 overflow-hidden">
-                      <span className="flex items-center gap-1.5 pl-3 pr-2.5 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 bg-slate-100/90 dark:bg-slate-700/60 border-r border-slate-200 dark:border-slate-700 select-none shrink-0">
-                        <Award className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400" />
-                        <span>CRM/</span>
-                      </span>
+                    <div className="relative">
+                      <Award className="w-4 h-4 text-teal-700 dark:text-cyan-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="text"
                         required={!regIsStudent}
                         minLength={3}
-                        maxLength={36}
+                        maxLength={40}
                         value={regCrm}
-                        onChange={(e) => setRegCrm(normalizeCrmSuffix(e.target.value))}
-                        placeholder="SP 123456"
-                        className="w-full text-sm px-3 py-2 bg-transparent text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none uppercase"
+                        onChange={(e) => setRegCrm(normalizeLicenseId(e.target.value))}
+                        placeholder={tr(
+                          'Ex.: CRM/SP 123456 ou OM 12345',
+                          'e.g. GMC 7654321, NPI 1234567890',
+                          'Ej.: Col. 28/12345, MN 123456'
+                        )}
+                        className="w-full text-sm pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
                       />
                     </div>
                   </div>

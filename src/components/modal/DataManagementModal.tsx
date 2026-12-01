@@ -77,7 +77,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
             ? 'MD / License 123456'
             : lang === 'es'
               ? 'Matrícula / Col. 123456'
-              : 'CRM/UF 123456'),
+              : 'Registro Profissional 123456'),
       isStudent: isStudentAccount,
       imageDataUrl: activeImageDataUrl || activeExam?.capturedImageUrl,
       lang,

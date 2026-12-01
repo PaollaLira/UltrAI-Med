@@ -100,7 +100,6 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [showQuickPrompts, setShowQuickPrompts] = useState<boolean>(false);
   const [isChatCameraOpen, setIsChatCameraOpen] = useState<boolean>(false);
-
   const threadEndRef = useRef<HTMLDivElement>(null);
   const fileUploadRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -118,6 +117,18 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
       threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages, isOpen, isSending]);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    if (!input) {
+      el.style.height = '22px';
+      return;
+    }
+    el.style.height = '22px';
+    const nextHeight = Math.min(Math.max(el.scrollHeight, 22), 110);
+    el.style.height = `${nextHeight}px`;
+  }, [input, isOpen]);
 
   if (!isOpen) return null;
 
@@ -275,9 +286,11 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
               {t.chat.title}
             </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {patient?.name ? `${patient.name} · ${examLabel}` : t.chat.consultant}
-            </p>
+            {patient?.name && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {`${patient.name} · ${examLabel}`}
+              </p>
+            )}
           </div>
         </div>
 
@@ -601,19 +614,22 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
         </div>
 
         <div className="flex items-end gap-2">
-          <textarea
-            ref={inputRef}
-            rows={2}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={t.chat.placeholder}
-            className="flex-1 font-chat text-[13.5px] sm:text-sm p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 resize-none"
-          />
+          <div className="flex-1 min-w-0 min-h-[46px] px-3 py-[11px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus-within:ring-2 focus-within:ring-cyan-500/50 flex items-center">
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={t.chat.placeholder}
+              style={{ height: '22px' }}
+              className="block w-full max-h-[110px] m-0 p-0 appearance-none bg-transparent font-chat text-[13.5px] sm:text-sm leading-[22px] text-slate-900 dark:text-slate-100 placeholder-slate-400 placeholder:truncate focus:outline-none resize-none overflow-y-auto"
+            />
+          </div>
           <button
             onClick={() => handleSend()}
             disabled={(!input.trim() && !(attachImage && !!chatImageDataUrl)) || isSending}
-            className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 text-white transition-colors flex items-center justify-center disabled:opacity-50 disabled:pointer-events-none"
+            className="h-[46px] w-[46px] m-0 appearance-none shrink-0 rounded-xl bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 text-white transition-colors flex items-center justify-center disabled:opacity-50 disabled:pointer-events-none"
             title="Send"
             aria-label="Send message"
           >

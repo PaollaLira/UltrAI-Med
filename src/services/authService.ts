@@ -352,9 +352,9 @@ class AuthService {
         ok: false,
         message: tr(
           lang,
-          'Informe um registro profissional (CRM) válido (entre 3 e 40 caracteres).',
+          'Informe um registro profissional ou licença médica válida (entre 3 e 40 caracteres).',
           'Please enter a valid medical license ID (3 to 40 characters).',
-          'Ingrese una matrícula profesional válida (entre 3 y 40 caracteres).'
+          'Ingrese un registro profesional o matrícula médica válida (entre 3 y 40 caracteres).'
         ),
       };
     }

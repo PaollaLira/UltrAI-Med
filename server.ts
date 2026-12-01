@@ -1135,13 +1135,6 @@ function checkAndConsumeUserQuota(
   return { ok: true };
 }
 
-function getDailyUsedCount(uid: string, scope: "analyze" | "chat"): number {
-  const key = `${scope}:${uid}`;
-  const entry = dailyQuotaCounts.get(key);
-  if (!entry || entry.dateKey !== getUtcDateKey()) return 0;
-  return entry.count;
-}
-
 function getFirebaseAdminAuth() {
   const projectId = firebaseConfig?.projectId;
   if (!projectId || projectId === "remixed-project-id") {
@@ -1652,6 +1645,18 @@ async function generateWithRetryAndFallback(params: {
           markModelQuotaCooldown(target.model, err);
           console.info(
             `Model ${target.model} reached daily quota; switching to fallback if available.`
+          );
+          break;
+        }
+
+        const errMsg = err instanceof Error ? err.message : String(err || "");
+        const modelNotAvailable =
+          getErrorStatusCode(err) === 404 ||
+          /NOT_FOUND|is not found|not supported for generateContent/i.test(errMsg);
+        if (modelNotAvailable && target !== modelsToTry[modelsToTry.length - 1]) {
+          markModelQuotaCooldown(target.model, err);
+          console.info(
+            `Model ${target.model} unavailable for this endpoint; switching to fallback.`
           );
           break;
         }
@@ -2238,30 +2243,6 @@ async function startServer() {
             : "Não foi possível abrir o Portal de Assinaturas da Stripe neste momento.",
         });
       }
-    }
-  );
-
-  // Endpoint de status de acesso e cota diária do usuário autenticado
-  app.get(
-    "/api/account/usage",
-    requireVerifiedFirebaseUser,
-    requireActiveSubscriptionOrTrial,
-    (_req: Request, res: Response) => {
-      const uid = (res.locals.authUser as { uid: string }).uid;
-      const access = res.locals.userAccess as CachedUserAccess;
-      res.json({
-        subscriptionStatus: access.subscriptionStatus,
-        daysRemaining: access.daysRemaining,
-        limits: {
-          analyzeDailyUsed: getDailyUsedCount(uid, "analyze"),
-          analyzeDailyLimit: ANALYZE_DAILY_LIMIT,
-          analyzePerMinuteLimit: ANALYZE_PER_MINUTE_LIMIT,
-          chatDailyUsed: getDailyUsedCount(uid, "chat"),
-          chatDailyLimit: CHAT_DAILY_LIMIT,
-          chatPerMinuteLimit: CHAT_PER_MINUTE_LIMIT,
-          maxImageBytes: MAX_IMAGE_BYTES,
-        },
-      });
     }
   );
 
