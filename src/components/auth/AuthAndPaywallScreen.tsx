@@ -24,6 +24,7 @@ import {
   CalendarClock,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { SupportFooter } from '../common/SupportFooter';
 import {
   authService,
   detectDefaultBillingRegion,
@@ -1653,6 +1654,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
           </div>
         </div>
       </main>
+      <SupportFooter variant="auth" />
     </div>
   );
 };

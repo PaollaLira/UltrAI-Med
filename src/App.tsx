@@ -21,6 +21,7 @@ import { authService } from './services/authService';
 import { AuthSession, ExpiredAccountPreview } from './types/auth';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { BrandLoader } from './components/common/BrandLoader';
+import { SupportFooter } from './components/common/SupportFooter';
 
 import { Activity, MessageSquare, AlertCircle } from 'lucide-react';
 
@@ -755,7 +756,7 @@ export default function App() {
       />
 
       {/* Main View Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-3.5 sm:p-6 pb-[calc(5rem+env(safe-area-inset-bottom))] pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))]">
+      <main className="flex-1 max-w-7xl w-full mx-auto p-3.5 sm:p-6 pb-6 pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))]">
         {activeTab === 'measurements' ? (
           <MeasurementsReferenceView />
         ) : (
@@ -864,6 +865,8 @@ export default function App() {
           )
         )}
       </main>
+
+      <SupportFooter variant="app" />
 
       {/* Botão flutuante para abrir o Chatbot quando fechado (apenas na aba de Laudo) */}
       {activeTab === 'diagnostic' && !isChatOpen && (
