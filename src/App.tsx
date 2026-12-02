@@ -25,6 +25,79 @@ import { SupportFooter } from './components/common/SupportFooter';
 
 import { Activity, MessageSquare, AlertCircle } from 'lucide-react';
 
+const LOWERCASE_NAME_PARTICLES = new Set([
+  'da',
+  'de',
+  'do',
+  'das',
+  'dos',
+  'e',
+  'y',
+  'del',
+  'la',
+  'las',
+  'los',
+]);
+
+function formatExtractedPatientName(raw: string): string {
+  let cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+
+  if (cleaned.includes('^')) {
+    const parts = cleaned
+      .split('^')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length >= 2) {
+      cleaned = [...parts.slice(1), parts[0]].join(' ');
+    } else if (parts.length === 1) {
+      cleaned = parts[0];
+    }
+  } else if (/^[^,]+,\s*[^,]+$/.test(cleaned)) {
+    const [last, first] = cleaned.split(',').map((p) => p.trim());
+    if (last && first) {
+      cleaned = `${first} ${last}`;
+    }
+  }
+
+  return cleaned
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word, idx) => {
+      const lower = word.toLowerCase();
+      if (idx > 0 && LOWERCASE_NAME_PARTICLES.has(lower)) {
+        return lower;
+      }
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ')
+    .slice(0, 120);
+}
+
+function computeAgeFromDob(dob: string): number | null {
+  const match = dob.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return null;
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  const birth = new Date(year, month - 1, day);
+  if (
+    birth.getFullYear() !== year ||
+    birth.getMonth() !== month - 1 ||
+    birth.getDate() !== day
+  ) {
+    return null;
+  }
+  const today = new Date();
+  let age = today.getFullYear() - year;
+  const monthDiff = today.getMonth() - (month - 1);
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < day)) {
+    age -= 1;
+  }
+  if (age < 0 || age > 120) return null;
+  return age;
+}
+
 export default function App() {
   const { lang, t } = useLanguage();
 
@@ -75,8 +148,11 @@ export default function App() {
   const [transducer, setTransducer] = useState<TransducerType | ''>('');
   const [findingText, setFindingText] = useState<string>('');
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
+  const [isExtractingImageFields, setIsExtractingImageFields] = useState<boolean>(false);
+  const [extractedFieldsNotice, setExtractedFieldsNotice] = useState<string | null>(null);
   const [justGeneratedReport, setJustGeneratedReport] = useState<boolean>(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const extractRequestIdRef = useRef<number>(0);
   const formTopRef = useRef<HTMLDivElement>(null);
   const reportSectionRef = useRef<HTMLDivElement>(null);
 
@@ -289,6 +365,9 @@ export default function App() {
     setViewerMeasurements(rawExam.viewerMeasurements || []);
     setActiveCaliperValue(null);
     setInputMode(rawExam.capturedImageUrl ? 'CAMERA_IMAGE' : 'TEXT_FINDING');
+    extractRequestIdRef.current += 1;
+    setIsExtractingImageFields(false);
+    setExtractedFieldsNotice(null);
     setJustGeneratedReport(false);
     setAnalysisError(null);
 
@@ -325,6 +404,168 @@ export default function App() {
       }
     }
     setActiveTab('diagnostic');
+
+    if (!targetExamId) return;
+
+    const reqId = ++extractRequestIdRef.current;
+    setIsExtractingImageFields(true);
+    setExtractedFieldsNotice(null);
+
+    void (async () => {
+      try {
+        const fields = await aiRadiologyEngine.extractImageFields(imageDataUrl, lang);
+        if (reqId !== extractRequestIdRef.current || !fields) return;
+
+        const latestExam = storageService.getExamById(targetExamId);
+        const latestPatient = latestExam
+          ? storageService.getPatientById(latestExam.patientId)
+          : undefined;
+        if (!latestExam || !latestPatient) return;
+
+        const filledCategories: string[] = [];
+        let patientChanged = false;
+        let examChanged = false;
+
+        const nextPatient: Patient = { ...latestPatient };
+        const nextExam: UltrasoundExam = { ...latestExam };
+
+        const wasPatientUntouched =
+          !latestPatient.name.trim() &&
+          !(latestPatient.birthDate || '').trim() &&
+          !latestPatient.age;
+
+        const patientLabel = lang === 'en' ? 'Patient' : 'Paciente';
+
+        if (fields.patientName && !latestPatient.name.trim()) {
+          const formattedName = formatExtractedPatientName(fields.patientName);
+          if (formattedName) {
+            nextPatient.name = formattedName;
+            setPatientName(formattedName);
+            patientChanged = true;
+            filledCategories.push(patientLabel);
+          }
+        }
+
+        let computedAgeFromDob: number | null = null;
+        if (fields.patientBirthDate && !(latestPatient.birthDate || '').trim()) {
+          nextPatient.birthDate = fields.patientBirthDate;
+          setPatientBirthDate(fields.patientBirthDate);
+          patientChanged = true;
+          computedAgeFromDob = computeAgeFromDob(fields.patientBirthDate);
+          if (!latestPatient.age && computedAgeFromDob !== null) {
+            nextPatient.age = computedAgeFromDob;
+            setPatientAge(String(computedAgeFromDob));
+          }
+          if (!filledCategories.includes(patientLabel)) {
+            filledCategories.push(
+              lang === 'en' ? 'Birth date' : lang === 'es' ? 'Nacimiento' : 'Nascimento'
+            );
+          }
+        }
+
+        if (fields.patientAge && !latestPatient.age && computedAgeFromDob === null) {
+          nextPatient.age = fields.patientAge;
+          setPatientAge(String(fields.patientAge));
+          patientChanged = true;
+          if (!filledCategories.includes(patientLabel)) {
+            filledCategories.push(
+              lang === 'en' ? 'Age' : lang === 'es' ? 'Edad' : 'Idade'
+            );
+          }
+        }
+
+        if (
+          fields.patientGender &&
+          wasPatientUntouched &&
+          fields.patientGender !== latestPatient.gender
+        ) {
+          nextPatient.gender = fields.patientGender;
+          setPatientGender(fields.patientGender);
+          patientChanged = true;
+          if (!filledCategories.includes(patientLabel)) {
+            filledCategories.push(lang === 'en' ? 'Sex' : 'Sexo');
+          }
+        }
+
+        if (fields.specialty && !latestExam.specialty) {
+          nextExam.specialty = fields.specialty;
+          setSpecialty(fields.specialty);
+          examChanged = true;
+          filledCategories.push(
+            lang === 'en' ? 'Exam' : lang === 'es' ? 'Examen' : 'Exame'
+          );
+        }
+
+        if (fields.transducer && !latestExam.transducer) {
+          nextExam.transducer = fields.transducer;
+          setTransducer(fields.transducer);
+          examChanged = true;
+          filledCategories.push(
+            lang === 'en' ? 'Transducer' : lang === 'es' ? 'Transductor' : 'Transdutor'
+          );
+        }
+
+        if (fields.measurements && fields.measurements.length > 0) {
+          const existing = latestExam.viewerMeasurements || [];
+          const existingKeys = new Set(
+            existing.map(
+              (m) => `${(m.label || '').trim().toLowerCase()}|${m.value.trim().toLowerCase()}`
+            )
+          );
+          const added: ExamMeasurement[] = [];
+          const nowTs = Date.now();
+          fields.measurements.forEach((m, idx) => {
+            const label = m.label?.trim();
+            const value = m.value.trim();
+            if (!value) return;
+            const key = `${(label || '').toLowerCase()}|${value.toLowerCase()}`;
+            if (existingKeys.has(key)) return;
+            existingKeys.add(key);
+            added.push({
+              id: `ocr-${nowTs}-${idx}`,
+              label: label || undefined,
+              value,
+              source: 'manual',
+            });
+          });
+          if (added.length > 0) {
+            const merged = [...existing, ...added];
+            nextExam.viewerMeasurements = merged;
+            setViewerMeasurements(merged);
+            examChanged = true;
+            filledCategories.push(
+              lang === 'en'
+                ? `${added.length} ${added.length === 1 ? 'measurement' : 'measurements'}`
+                : `${added.length} ${added.length === 1 ? 'medida' : 'medidas'}`
+            );
+          }
+        }
+
+        if (patientChanged) {
+          storageService.savePatient(nextPatient);
+          setPatients(storageService.getPatients());
+        }
+        if (examChanged) {
+          storageService.saveExam(nextExam);
+          setExams(storageService.getExams());
+        }
+
+        if (filledCategories.length > 0) {
+          const list = filledCategories.join(', ');
+          setExtractedFieldsNotice(
+            lang === 'en'
+              ? `Auto-filled from photo: ${list}. Review before generating the report.`
+              : lang === 'es'
+                ? `Completado desde la foto: ${list}. Revise antes de generar el informe.`
+                : `Preenchido pela foto: ${list}. Confira antes de gerar o laudo.`
+          );
+        }
+      } finally {
+        if (reqId === extractRequestIdRef.current) {
+          setIsExtractingImageFields(false);
+        }
+      }
+    })();
   };
 
   const handleViewerMeasurementsChange = (nextMeasurements: ExamMeasurement[]) => {
@@ -486,6 +727,9 @@ export default function App() {
     setFindingText('');
     setInputMode('TEXT_FINDING');
     setActiveReport(null);
+    extractRequestIdRef.current += 1;
+    setIsExtractingImageFields(false);
+    setExtractedFieldsNotice(null);
     setJustGeneratedReport(false);
     setChatMessages([]);
     setAnalysisError(null);
@@ -798,6 +1042,9 @@ export default function App() {
                 onUploadImage={applyImageToActiveExam}
                 onAnalyze={handleAnalyzeAndGenerateReport}
                 isAnalyzing={isAnalyzing}
+                isExtractingImageFields={isExtractingImageFields}
+                extractedFieldsNotice={extractedFieldsNotice}
+                onDismissExtractedNotice={() => setExtractedFieldsNotice(null)}
                 hasExistingReport={!!activeReport}
                 viewerMeasurementsCount={combinedViewerMeasurements.length}
                 onOpenChat={() => setIsChatOpen(true)}

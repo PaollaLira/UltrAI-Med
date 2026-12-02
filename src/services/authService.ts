@@ -257,7 +257,7 @@ class AuthService {
       return {
         name: parsed.name.trim(),
         isStudent: parsed.isStudent,
-        crm: parsed.isStudent ? '' : (parsed.crm || '').trim(),
+        crm: parsed.isStudent ? '' : (parsed.crm || '').trim().toUpperCase(),
       };
     } catch {
       return null;
@@ -583,7 +583,7 @@ class AuthService {
   ): { ok: true; name: string; crm: string; isStudent: boolean } | { ok: false; message: string } {
     const name = params.name.trim();
     const isStudent = Boolean(params.isStudent);
-    const crm = isStudent ? '' : params.crm.trim();
+    const crm = isStudent ? '' : params.crm.trim().toUpperCase();
 
     if (name.length < 2 || name.length > 120) {
       return {
@@ -668,7 +668,7 @@ class AuthService {
     return {
       id: uid,
       name: data.name,
-      crm: data.isStudent ? '' : data.crm,
+      crm: data.isStudent ? '' : (data.crm || '').trim().toUpperCase(),
       isStudent: Boolean(data.isStudent),
       email: data.email,
       trialEndsAt: data.trialEndsAt.toDate().toISOString(),
@@ -724,7 +724,7 @@ class AuthService {
         name: profile.name.slice(0, 120),
         email: email.slice(0, 160),
         isStudent: Boolean(profile.isStudent),
-        crm: profile.isStudent ? '' : profile.crm.slice(0, 40),
+        crm: profile.isStudent ? '' : profile.crm.trim().toUpperCase().slice(0, 40),
         subscriptionStatus: 'trial',
         trialEndsAt,
         activeSessionId: initialSessionId,
@@ -742,7 +742,7 @@ class AuthService {
     return {
       id: user.uid,
       name: profile.name,
-      crm: profile.isStudent ? '' : profile.crm,
+      crm: profile.isStudent ? '' : profile.crm.trim().toUpperCase(),
       isStudent: Boolean(profile.isStudent),
       email,
       trialEndsAt: new Date(trialEndsMs).toISOString(),

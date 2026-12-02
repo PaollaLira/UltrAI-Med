@@ -21,6 +21,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB max decoded image size
 const ANALYZE_PER_MINUTE_LIMIT = 8;
 const ANALYZE_DAILY_LIMIT = 80;
+const EXTRACT_PER_MINUTE_LIMIT = 15;
+const EXTRACT_DAILY_LIMIT = 120;
 const CHAT_PER_MINUTE_LIMIT = 15;
 const CHAT_DAILY_LIMIT = 180;
 const PROFILE_CACHE_TTL_MS = 60_000;
@@ -1067,16 +1069,24 @@ function estimateBase64Bytes(base64Data: string): number {
 
 function checkAndConsumeUserQuota(
   uid: string,
-  scope: "analyze" | "chat",
+  scope: "analyze" | "chat" | "extract",
   lang: AppLang
 ): { ok: true } | { ok: false; retryAfterSec: number; message: string } {
   const now = Date.now();
   const key = `${scope}:${uid}`;
 
   const perMinuteLimit =
-    scope === "analyze" ? ANALYZE_PER_MINUTE_LIMIT : CHAT_PER_MINUTE_LIMIT;
+    scope === "analyze"
+      ? ANALYZE_PER_MINUTE_LIMIT
+      : scope === "extract"
+      ? EXTRACT_PER_MINUTE_LIMIT
+      : CHAT_PER_MINUTE_LIMIT;
   const dailyLimit =
-    scope === "analyze" ? ANALYZE_DAILY_LIMIT : CHAT_DAILY_LIMIT;
+    scope === "analyze"
+      ? ANALYZE_DAILY_LIMIT
+      : scope === "extract"
+      ? EXTRACT_DAILY_LIMIT
+      : CHAT_DAILY_LIMIT;
 
   const recent = (minuteRequestTimestamps.get(key) || []).filter(
     (ts) => now - ts < 60_000
@@ -2732,6 +2742,259 @@ Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o sche
       res.status(statusCode).json({ error: message });
     }
   });
+
+  // Endpoint 1B: Extração Rápida de Dados do Monitor de USG (somente aba de Laudos)
+  const VALID_SPECIALTIES = new Set<string>([
+    "ABDOMEN",
+    "CERVICAL",
+    "THYROID",
+    "BREAST",
+    "AXILLAE",
+    "URINARY_KIDNEYS",
+    "POCUS_FAST",
+    "PELVIC_GYN",
+    "OBSTETRIC_INITIAL",
+    "OBSTETRIC_SECOND_TRIMESTER",
+    "OBSTETRIC_THIRD_TRIMESTER",
+    "VASCULAR_DOPPLER",
+    "SOFT_TISSUES",
+    "MSK_WRIST",
+    "MSK_HAND",
+    "MSK_FOOT",
+    "MSK_SHOULDER",
+    "MSK_ANKLE",
+    "MSK_HIP",
+    "MSK_KNEE",
+    "MSK_ELBOW",
+    "MSK_ARM",
+    "MSK_FOREARM",
+    "MSK_THIGH",
+    "MSK_LEG",
+  ]);
+  const VALID_TRANSDUCERS = new Set<string>([
+    "CONVEX",
+    "LINEAR",
+    "SECTOR",
+    "ENDOCAVITARY",
+  ]);
+
+  app.post(
+    "/api/extract-image-fields",
+    requireVerifiedFirebaseUser,
+    requireActiveSubscriptionOrTrial,
+    async (req: Request, res: Response) => {
+      try {
+        if (!req.body || typeof req.body !== "object") {
+          res.status(400).json({ error: "Corpo da requisição inválido." });
+          return;
+        }
+
+        const { imageDataUrl, language } = req.body as {
+          imageDataUrl?: string;
+          language?: AppLang;
+        };
+        const lang = getLang(language);
+
+        if (
+          typeof imageDataUrl !== "string" ||
+          !imageDataUrl.startsWith("data:image/")
+        ) {
+          res.status(400).json({ error: "Formato de imagem inválido." });
+          return;
+        }
+
+        const parsedImg = parseDataUrl(imageDataUrl);
+        if (!parsedImg || estimateBase64Bytes(parsedImg.data) > MAX_IMAGE_BYTES) {
+          res.status(413).json({
+            error:
+              lang === "en"
+                ? "The image exceeds the 8 MB limit."
+                : lang === "es"
+                ? "La imagen supera el límite de 8 MB."
+                : "A imagem excede o limite de 8 MB.",
+          });
+          return;
+        }
+
+        const uid = (res.locals.authUser as { uid: string }).uid;
+        const quota = checkAndConsumeUserQuota(uid, "extract", lang);
+        if (!quota.ok) {
+          res.setHeader("Retry-After", String(quota.retryAfterSec));
+          res.status(429).json({ code: "RATE_LIMIT_EXCEEDED", error: quota.message });
+          return;
+        }
+
+        const ai = getAiClient();
+        const extractPrompt = `You are a medical ultrasound monitor OCR & metadata extractor.
+Inspect this ultrasound monitor photo / screenshot and extract ONLY data that is clearly visible and legible. NEVER guess or invent missing values.
+
+RULES:
+1. patientName: Extract patient full name ONLY if clearly shown in the monitor header (usually top-left or top bar). NEVER put hospital/clinic names, physician names, or ultrasound machine brands (GE, Voluson, Logiq, Mindray, Resona, Samsung, Philips, Epiq, Affiniti, Canon, Siemens, Acuson, Esaote, Sonosite, Butterfly). Return "" if absent or illegible.
+2. patientBirthDate: Extract patient date of birth ONLY if clearly labeled as DOB / DN / Nasc / Birth and clearly distinct from the exam date. Format strictly as DD/MM/YYYY. Return "" if absent or ambiguous.
+3. patientAge: Integer age in years ONLY if explicitly printed (e.g., "42Y", "35a", "58 anos"). Return 0 if absent or unclear.
+4. patientGender: Return "M" or "F" ONLY if clearly printed on the monitor header (M/F, Male/Female, Masc/Fem). Otherwise return "".
+5. specialty: Return ONE exact code from this list ONLY if clearly identifiable from the monitor preset/label or unmistakable sonographic anatomy, otherwise "":
+   ABDOMEN, CERVICAL, THYROID, BREAST, AXILLAE, URINARY_KIDNEYS, POCUS_FAST, PELVIC_GYN, OBSTETRIC_INITIAL, OBSTETRIC_SECOND_TRIMESTER, OBSTETRIC_THIRD_TRIMESTER, VASCULAR_DOPPLER, SOFT_TISSUES, MSK_SHOULDER, MSK_ARM, MSK_ELBOW, MSK_FOREARM, MSK_WRIST, MSK_HAND, MSK_HIP, MSK_THIGH, MSK_KNEE, MSK_LEG, MSK_ANKLE, MSK_FOOT
+6. transducer: Return ONE exact code ("CONVEX", "LINEAR", "SECTOR", "ENDOCAVITARY") ONLY if clearly identifiable from probe label (e.g., C1-5/4C/C5-1 -> CONVEX; L12-3/11L/L14-5 -> LINEAR; EV9-4/IC5-9/RIC -> ENDOCAVITARY; P4-2/S5-1/3Sc -> SECTOR) or unmistakable acoustic sector geometry, otherwise "".
+7. measurements: Array of caliper or biometry measurements printed on the ultrasound screen (e.g., {"label": "D1", "value": "4.2 cm"}, {"label": "BPD", "value": "52.3 mm"}, {"label": "Vol", "value": "14.5 mL"}). Ignore machine technical settings like MI, TIS, FPS, Freq (MHz), Depth (D 15cm), Gain (Gn), DR, or timestamps. Max 12 items. Return [] if none are visible.`;
+
+        const extractResponseSchema = {
+          type: Type.OBJECT,
+          properties: {
+            patientName: { type: Type.STRING },
+            patientBirthDate: { type: Type.STRING },
+            patientAge: { type: Type.INTEGER },
+            patientGender: { type: Type.STRING },
+            specialty: { type: Type.STRING },
+            transducer: { type: Type.STRING },
+            measurements: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  label: { type: Type.STRING },
+                  value: { type: Type.STRING },
+                },
+                required: ["label", "value"],
+              },
+            },
+          },
+          required: [
+            "patientName",
+            "patientBirthDate",
+            "patientAge",
+            "patientGender",
+            "specialty",
+            "transducer",
+            "measurements",
+          ],
+        };
+
+        const contents = {
+          parts: [
+            {
+              inlineData: {
+                mimeType: parsedImg.mimeType,
+                data: parsedImg.data,
+              },
+            },
+            { text: extractPrompt },
+          ],
+        };
+
+        const fastExtractConfig = {
+          responseMimeType: "application/json",
+          responseSchema: extractResponseSchema,
+          seed: 42,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        };
+        const fallbackExtractConfig = {
+          responseMimeType: "application/json",
+          responseSchema: extractResponseSchema,
+          seed: 42,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        };
+
+        const response = await generateWithRetryAndFallback({
+          ai,
+          primaryModel: FALLBACK_FAST_MODEL,
+          fallbackModel: PRIMARY_CLINICAL_MODEL,
+          contents,
+          timeoutMs: 12_000,
+          retryBudgetMs: 8_000,
+          config: fastExtractConfig,
+          fallbackConfig: fallbackExtractConfig,
+        });
+
+        const rawText = (response.text || "{}").trim();
+        let parsed: Record<string, unknown> = {};
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          const match = rawText.match(/\{[\s\S]*\}/);
+          if (match) {
+            parsed = JSON.parse(match[0]) as Record<string, unknown>;
+          }
+        }
+
+        const rawName =
+          typeof parsed.patientName === "string"
+            ? parsed.patientName.trim().slice(0, 120)
+            : "";
+        const rawDob =
+          typeof parsed.patientBirthDate === "string"
+            ? parsed.patientBirthDate.trim()
+            : "";
+        let cleanDob = "";
+        if (/^\d{2}\/\d{2}\/\d{4}$/.test(rawDob)) {
+          cleanDob = rawDob;
+        } else if (/^\d{4}-\d{2}-\d{2}$/.test(rawDob)) {
+          cleanDob = `${rawDob.slice(8, 10)}/${rawDob.slice(5, 7)}/${rawDob.slice(0, 4)}`;
+        }
+
+        const rawAge = Number(parsed.patientAge);
+        const cleanAge =
+          Number.isFinite(rawAge) && rawAge >= 1 && rawAge <= 120
+            ? Math.round(rawAge)
+            : undefined;
+
+        const rawGender =
+          typeof parsed.patientGender === "string"
+            ? parsed.patientGender.trim().toUpperCase()
+            : "";
+        const cleanGender: "M" | "F" | undefined =
+          rawGender === "M" || rawGender === "F" ? rawGender : undefined;
+
+        const rawSpec =
+          typeof parsed.specialty === "string"
+            ? parsed.specialty.trim().toUpperCase()
+            : "";
+        const cleanSpecialty = VALID_SPECIALTIES.has(rawSpec) ? rawSpec : undefined;
+
+        const rawTrans =
+          typeof parsed.transducer === "string"
+            ? parsed.transducer.trim().toUpperCase()
+            : "";
+        const cleanTransducer = VALID_TRANSDUCERS.has(rawTrans)
+          ? rawTrans
+          : undefined;
+
+        const rawMeas = Array.isArray(parsed.measurements)
+          ? parsed.measurements
+          : [];
+        const cleanMeasurements: Array<{ label?: string; value: string }> = [];
+        for (const item of rawMeas.slice(0, 12)) {
+          if (!item || typeof item !== "object") continue;
+          const mObj = item as { label?: unknown; value?: unknown };
+          const val = typeof mObj.value === "string" ? mObj.value.trim().slice(0, 48) : "";
+          const lbl = typeof mObj.label === "string" ? mObj.label.trim().slice(0, 48) : "";
+          if (!val) continue;
+          cleanMeasurements.push(lbl ? { label: lbl, value: val } : { value: val });
+        }
+
+        res.json({
+          fields: {
+            ...(rawName ? { patientName: rawName } : {}),
+            ...(cleanDob ? { patientBirthDate: cleanDob } : {}),
+            ...(cleanAge ? { patientAge: cleanAge } : {}),
+            ...(cleanGender ? { patientGender: cleanGender } : {}),
+            ...(cleanSpecialty ? { specialty: cleanSpecialty } : {}),
+            ...(cleanTransducer ? { transducer: cleanTransducer } : {}),
+            ...(cleanMeasurements.length > 0
+              ? { measurements: cleanMeasurements }
+              : {}),
+          },
+        });
+      } catch (err: unknown) {
+        console.error("Erro em /api/extract-image-fields:", err);
+        const { statusCode, message } = formatFriendlyGeminiError(
+          err,
+          (req.body as { language?: AppLang } | undefined)?.language
+        );
+        res.status(statusCode).json({ error: message });
+      }
+    }
+  );
 
   // Endpoint 2: Chatbot Radiológico Multi-Turno (Gemini)
   app.post(

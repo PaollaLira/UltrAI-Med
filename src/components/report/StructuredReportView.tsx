@@ -48,9 +48,12 @@ export const StructuredReportView: React.FC<StructuredReportViewProps> = ({
   const isStudentAccount = session ? Boolean(session.isStudent) : Boolean(report.isStudent);
   const physicianName =
     session?.name || report.radiologistName || t.report.defaultPhysician;
+  const rawPhysicianCRM = (session?.crm || report.crm || '').trim();
   const physicianCRM = isStudentAccount
     ? ''
-    : session?.crm || report.crm || defaultLicense;
+    : rawPhysicianCRM
+      ? rawPhysicianCRM.toUpperCase()
+      : defaultLicense;
 
   const [copied, setCopied] = useState<boolean>(false);
   const [pdfExported, setPdfExported] = useState<boolean>(false);

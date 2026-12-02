@@ -13,6 +13,10 @@ export type PediatricAgeBandId =
 
 export type CalculatorType =
   | 'ellipsoid'
+  | 'kidney'
+  | 'liver'
+  | 'testicle'
+  | 'uterus_adult'
   | 'thyroid'
   | 'prostate'
   | 'bladder'
@@ -20,6 +24,10 @@ export type CalculatorType =
   | 'fetal_weight'
   | 'fetal_msd'
   | 'fetal_crl'
+  | 'fetal_bpd'
+  | 'fetal_hc'
+  | 'fetal_ac'
+  | 'fetal_fl'
   | 'fetal_afi'
   | 'fetal_cpr';
 
@@ -39,6 +47,8 @@ export interface ReferenceMeasurement {
   unit: string;
   minVal?: number;
   maxVal?: number;
+  altMin?: number;
+  altMax?: number;
   clinicalNote: LocalizedText;
   calculatorType?: CalculatorType;
   volumeMin?: number;
@@ -51,6 +61,8 @@ interface PediatricOrganRow {
   normalRange: LocalizedText;
   minVal?: number;
   maxVal?: number;
+  altMin?: number;
+  altMax?: number;
   volMin?: number;
   volMax?: number;
   note?: LocalizedText;
@@ -241,6 +253,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     unit: 'mm',
     minVal: 25,
     maxVal: 72,
+    calculatorType: 'fetal_bpd',
     clinicalNote: {
       pt: 'Plano transtalâmico incluindo tálamos, cavum do septo pelúcido e foice cerebral.',
       en: 'Transthalamic plane including thalami, cavum septi pellucidi, and falx cerebri.',
@@ -269,6 +282,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     unit: 'mm',
     minVal: 95,
     maxVal: 265,
+    calculatorType: 'fetal_hc',
     clinicalNote: {
       pt: 'Menos suscetível a variações de formato craniano (dolicocefalia/braquicefalia) que o DBP isolado.',
       en: 'Less affected by fetal head shape variations (dolichocephaly/brachycephaly) than BPD alone.',
@@ -297,6 +311,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     unit: 'mm',
     minVal: 80,
     maxVal: 245,
+    calculatorType: 'fetal_ac',
     clinicalNote: {
       pt: 'Corte abdominal circular contendo estômago, veia porta umbilical ("J") e arcos costais simétricos.',
       en: 'Circular abdominal plane with stomach bubble, umbilical portion of left portal vein ("J"), and symmetric ribs.',
@@ -325,6 +340,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     unit: 'mm',
     minVal: 14,
     maxVal: 54,
+    calculatorType: 'fetal_fl',
     clinicalNote: {
       pt: 'Medir apenas a diáfise ossificada, mantendo ângulo próximo de 90° com o feixe sonoro.',
       en: 'Measure only the ossified diaphysis perpendicular to the ultrasound beam.',
@@ -480,6 +496,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     unit: 'mm',
     minVal: 66,
     maxVal: 99,
+    calculatorType: 'fetal_bpd',
     clinicalNote: {
       pt: 'Correlacionar com CC e CA para avaliar simetria do crescimento fetal.',
       en: 'Correlate with HC and AC to assess fetal growth symmetry.',
@@ -508,6 +525,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     unit: 'mm',
     minVal: 245,
     maxVal: 360,
+    calculatorType: 'fetal_hc',
     clinicalNote: {
       pt: 'A relação CC/CA ajuda a diferenciar RCIU simétrica de assimétrica.',
       en: 'HC/AC ratio helps distinguish symmetric vs asymmetric fetal growth restriction.',
@@ -536,6 +554,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     unit: 'mm',
     minVal: 220,
     maxVal: 375,
+    calculatorType: 'fetal_ac',
     clinicalNote: {
       pt: 'Parâmetro mais sensível para rastreamento de RCIU (< p10) e macrossomia (> p90).',
       en: 'Most sensitive biometric parameter for FGR (< 10th percentile) and macrosomia (> 90th percentile).',
@@ -564,6 +583,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     unit: 'mm',
     minVal: 49,
     maxVal: 80,
+    calculatorType: 'fetal_fl',
     clinicalNote: {
       pt: 'Avalia crescimento longitudinal ósseo ao longo do 3º trimestre.',
       en: 'Tracks longitudinal skeletal growth across the 3rd trimester.',
@@ -662,52 +682,53 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
 export const PEDIATRIC_ORGAN_TABLES: PediatricOrganTable[] = [
   {
     id: 'ped-rins',
-    organ: { pt: 'Rins (Comprimento Bipolar)', en: 'Kidneys (Bipolar Length)', es: 'Riñones (Longitud Bipolar)' },
-    parameter: { pt: 'Eixo longitudinal renal', en: 'Renal longitudinal length', es: 'Eje longitudinal renal' },
-    unit: 'cm',
-    calculatorType: 'ellipsoid',
+    organ: { pt: 'Rins', en: 'Kidneys', es: 'Riñones' },
+    parameter: { pt: 'Comprimento bipolar (cm) · Volume renal (cm³)', en: 'Bipolar length (cm) · Renal volume (cm³)', es: 'Longitud bipolar (cm) · Volumen renal (cm³)' },
+    unit: 'cm / cm³',
+    calculatorType: 'kidney',
     volUnit: 'cm³',
     density: 1.05,
     generalNote: {
-      pt: 'Assimetria normal entre os rins < 1,0 cm. Pelve renal AP normal: < 7 mm em RN/lactentes e < 10 mm em crianças maiores.',
-      en: 'Normal side-to-side difference < 1.0 cm. Normal AP renal pelvis: < 7 mm in neonates/infants and < 10 mm in older children.',
-      es: 'Asimetría normal entre riñones < 1,0 cm. Pelvis renal AP normal: < 7 mm en RN/lactantes y < 10 mm en niños mayores.',
+      pt: 'Volume renal = C × AP × T × 0,523 (por rim). Assimetria normal entre os rins < 1,0 cm ou < 20% em volume. Pelve AP normal: < 7 mm em RN/lactentes e < 10 mm em maiores.',
+      en: 'Renal volume = L × AP × W × 0.523 (per kidney). Normal side difference < 1.0 cm or < 20% in volume. Normal AP renal pelvis: < 7 mm in neonates/infants and < 10 mm in older children.',
+      es: 'Volumen renal = L × AP × T × 0,523 (por riñón). Asimetría normal < 1,0 cm o < 20% en volumen. Pelvis AP normal: < 7 mm en RN/lactantes y < 10 mm en mayores.',
     },
     rows: [
-      { ageBand: 'newborn', normalRange: { pt: '3,8 a 5,0', en: '3.8 to 5.0', es: '3,8 a 5,0' }, minVal: 3.8, maxVal: 5.0, note: { pt: 'Prematuros: ~3,2–4,2 cm', en: 'Preterm: ~3.2–4.2 cm', es: 'Prematuros: ~3,2–4,2 cm' } },
-      { ageBand: 'infant1to6m', normalRange: { pt: '4,5 a 6,0', en: '4.5 to 6.0', es: '4,5 a 6,0' }, minVal: 4.5, maxVal: 6.0 },
-      { ageBand: 'infant6to12m', normalRange: { pt: '5,2 a 6,8', en: '5.2 to 6.8', es: '5,2 a 6,8' }, minVal: 5.2, maxVal: 6.8 },
-      { ageBand: 'toddler1to3y', normalRange: { pt: '6,0 a 7,6', en: '6.0 to 7.6', es: '6,0 a 7,6' }, minVal: 6.0, maxVal: 7.6 },
-      { ageBand: 'child4to6y', normalRange: { pt: '7,0 a 8,6', en: '7.0 to 8.6', es: '7,0 a 8,6' }, minVal: 7.0, maxVal: 8.6 },
-      { ageBand: 'child7to10y', normalRange: { pt: '7,8 a 9,6', en: '7.8 to 9.6', es: '7,8 a 9,6' }, minVal: 7.8, maxVal: 9.6 },
-      { ageBand: 'preteen11to14y', normalRange: { pt: '8,6 a 10,8', en: '8.6 to 10.8', es: '8,6 a 10,8' }, minVal: 8.6, maxVal: 10.8 },
-      { ageBand: 'teen15to17y', normalRange: { pt: '9,2 a 11,8', en: '9.2 to 11.8', es: '9,2 a 11,8' }, minVal: 9.2, maxVal: 11.8 },
+      { ageBand: 'newborn', normalRange: { pt: 'Comp: 3,8–5,0 cm · Vol: 8–18 cm³', en: 'Len: 3.8–5.0 cm · Vol: 8–18 cm³', es: 'Long: 3,8–5,0 cm · Vol: 8–18 cm³' }, minVal: 3.8, maxVal: 5.0, volMin: 8, volMax: 18, note: { pt: 'Prematuros: ~3,2–4,2 cm (vol ~5–12 cm³)', en: 'Preterm: ~3.2–4.2 cm (vol ~5–12 cm³)', es: 'Prematuros: ~3,2–4,2 cm (vol ~5–12 cm³)' } },
+      { ageBand: 'infant1to6m', normalRange: { pt: 'Comp: 4,5–6,0 cm · Vol: 12–28 cm³', en: 'Len: 4.5–6.0 cm · Vol: 12–28 cm³', es: 'Long: 4,5–6,0 cm · Vol: 12–28 cm³' }, minVal: 4.5, maxVal: 6.0, volMin: 12, volMax: 28 },
+      { ageBand: 'infant6to12m', normalRange: { pt: 'Comp: 5,2–6,8 cm · Vol: 18–38 cm³', en: 'Len: 5.2–6.8 cm · Vol: 18–38 cm³', es: 'Long: 5,2–6,8 cm · Vol: 18–38 cm³' }, minVal: 5.2, maxVal: 6.8, volMin: 18, volMax: 38 },
+      { ageBand: 'toddler1to3y', normalRange: { pt: 'Comp: 6,0–7,6 cm · Vol: 28–55 cm³', en: 'Len: 6.0–7.6 cm · Vol: 28–55 cm³', es: 'Long: 6,0–7,6 cm · Vol: 28–55 cm³' }, minVal: 6.0, maxVal: 7.6, volMin: 28, volMax: 55 },
+      { ageBand: 'child4to6y', normalRange: { pt: 'Comp: 7,0–8,6 cm · Vol: 42–78 cm³', en: 'Len: 7.0–8.6 cm · Vol: 42–78 cm³', es: 'Long: 7,0–8,6 cm · Vol: 42–78 cm³' }, minVal: 7.0, maxVal: 8.6, volMin: 42, volMax: 78 },
+      { ageBand: 'child7to10y', normalRange: { pt: 'Comp: 7,8–9,6 cm · Vol: 58–108 cm³', en: 'Len: 7.8–9.6 cm · Vol: 58–108 cm³', es: 'Long: 7,8–9,6 cm · Vol: 58–108 cm³' }, minVal: 7.8, maxVal: 9.6, volMin: 58, volMax: 108 },
+      { ageBand: 'preteen11to14y', normalRange: { pt: 'Comp: 8,6–10,8 cm · Vol: 80–145 cm³', en: 'Len: 8.6–10.8 cm · Vol: 80–145 cm³', es: 'Long: 8,6–10,8 cm · Vol: 80–145 cm³' }, minVal: 8.6, maxVal: 10.8, volMin: 80, volMax: 145 },
+      { ageBand: 'teen15to17y', normalRange: { pt: 'Comp: 9,2–11,8 cm · Vol: 100–185 cm³', en: 'Len: 9.2–11.8 cm · Vol: 100–185 cm³', es: 'Long: 9,2–11,8 cm · Vol: 100–185 cm³' }, minVal: 9.2, maxVal: 11.8, volMin: 100, volMax: 185 },
     ],
   },
   {
     id: 'ped-figado',
-    organ: { pt: 'Fígado (Lobo Direito - LHC)', en: 'Liver (Right Lobe - MCL)', es: 'Hígado (Lóbulo Derecho - LMC)' },
-    parameter: { pt: 'Eixo longitudinal na linha hemiclavicular', en: 'Longitudinal span at midclavicular line', es: 'Eje longitudinal en línea medioclavicular' },
+    organ: { pt: 'Fígado', en: 'Liver', es: 'Hígado' },
+    parameter: { pt: 'Lobo Direito (LHC) & Lobo Esquerdo (CC) em cm', en: 'Right Lobe (MCL) & Left Lobe (CC) in cm', es: 'Lóbulo Derecho (LMC) & Izquierdo (CC) en cm' },
     unit: 'cm',
+    calculatorType: 'liver',
     generalNote: {
-      pt: 'Medir no plano sagital em decúbito dorsal na linha hemiclavicular direita.',
-      en: 'Measure in sagittal plane at the right midclavicular line in supine position.',
-      es: 'Medir en plano sagital en decúbito dorsal sobre la línea medioclavicular derecha.',
+      pt: 'Lobo direito medido no plano sagital na linha hemiclavicular (LHC); lobo esquerdo medido no plano sagital mediano/paraesternal esquerdo (eixo craniocaudal).',
+      en: 'Measure right lobe in sagittal plane at midclavicular line (MCL); measure left lobe in midline/left parasagittal plane (craniocaudal span).',
+      es: 'Lóbulo derecho en plano sagital en línea medioclavicular (LMC); lóbulo izquierdo en plano sagital medio/paraesternal izquierdo (craneocaudal).',
     },
     rows: [
-      { ageBand: 'newborn', normalRange: { pt: '4,5 a 6,5', en: '4.5 to 6.5', es: '4,5 a 6,5' }, minVal: 4.5, maxVal: 6.5 },
-      { ageBand: 'infant1to6m', normalRange: { pt: '5,5 a 7,8', en: '5.5 to 7.8', es: '5,5 a 7,8' }, minVal: 5.5, maxVal: 7.8 },
-      { ageBand: 'infant6to12m', normalRange: { pt: '6,5 a 8,8', en: '6.5 to 8.8', es: '6,5 a 8,8' }, minVal: 6.5, maxVal: 8.8 },
-      { ageBand: 'toddler1to3y', normalRange: { pt: '7,5 a 10,0', en: '7.5 to 10.0', es: '7,5 a 10,0' }, minVal: 7.5, maxVal: 10.0 },
-      { ageBand: 'child4to6y', normalRange: { pt: '8,5 a 11,2', en: '8.5 to 11.2', es: '8,5 a 11,2' }, minVal: 8.5, maxVal: 11.2 },
-      { ageBand: 'child7to10y', normalRange: { pt: '9,5 a 12,5', en: '9.5 to 12.5', es: '9,5 a 12,5' }, minVal: 9.5, maxVal: 12.5 },
-      { ageBand: 'preteen11to14y', normalRange: { pt: '10,5 a 13,8', en: '10.5 to 13.8', es: '10,5 a 13,8' }, minVal: 10.5, maxVal: 13.8 },
-      { ageBand: 'teen15to17y', normalRange: { pt: '11,0 a 14,8', en: '11.0 to 14.8', es: '11,0 a 14,8' }, minVal: 11.0, maxVal: 14.8 },
+      { ageBand: 'newborn', normalRange: { pt: 'Lobo D: 4,5–6,5 · Lobo E: 2,5–4,2', en: 'R Lobe: 4.5–6.5 · L Lobe: 2.5–4.2', es: 'Lób. D: 4,5–6,5 · Lób. I: 2,5–4,2' }, minVal: 4.5, maxVal: 6.5, altMin: 2.5, altMax: 4.2 },
+      { ageBand: 'infant1to6m', normalRange: { pt: 'Lobo D: 5,5–7,8 · Lobo E: 3,0–4,8', en: 'R Lobe: 5.5–7.8 · L Lobe: 3.0–4.8', es: 'Lób. D: 5,5–7,8 · Lób. I: 3,0–4,8' }, minVal: 5.5, maxVal: 7.8, altMin: 3.0, altMax: 4.8 },
+      { ageBand: 'infant6to12m', normalRange: { pt: 'Lobo D: 6,5–8,8 · Lobo E: 3,5–5,4', en: 'R Lobe: 6.5–8.8 · L Lobe: 3.5–5.4', es: 'Lób. D: 6,5–8,8 · Lób. I: 3,5–5,4' }, minVal: 6.5, maxVal: 8.8, altMin: 3.5, altMax: 5.4 },
+      { ageBand: 'toddler1to3y', normalRange: { pt: 'Lobo D: 7,5–10,0 · Lobo E: 4,0–6,2', en: 'R Lobe: 7.5–10.0 · L Lobe: 4.0–6.2', es: 'Lób. D: 7,5–10,0 · Lób. I: 4,0–6,2' }, minVal: 7.5, maxVal: 10.0, altMin: 4.0, altMax: 6.2 },
+      { ageBand: 'child4to6y', normalRange: { pt: 'Lobo D: 8,5–11,2 · Lobo E: 4,5–7,0', en: 'R Lobe: 8.5–11.2 · L Lobe: 4.5–7.0', es: 'Lób. D: 8,5–11,2 · Lób. I: 4,5–7,0' }, minVal: 8.5, maxVal: 11.2, altMin: 4.5, altMax: 7.0 },
+      { ageBand: 'child7to10y', normalRange: { pt: 'Lobo D: 9,5–12,5 · Lobo E: 5,0–7,8', en: 'R Lobe: 9.5–12.5 · L Lobe: 5.0–7.8', es: 'Lób. D: 9,5–12,5 · Lób. I: 5,0–7,8' }, minVal: 9.5, maxVal: 12.5, altMin: 5.0, altMax: 7.8 },
+      { ageBand: 'preteen11to14y', normalRange: { pt: 'Lobo D: 10,5–13,8 · Lobo E: 5,5–8,8', en: 'R Lobe: 10.5–13.8 · L Lobe: 5.5–8.8', es: 'Lób. D: 10,5–13,8 · Lób. I: 5,5–8,8' }, minVal: 10.5, maxVal: 13.8, altMin: 5.5, altMax: 8.8 },
+      { ageBand: 'teen15to17y', normalRange: { pt: 'Lobo D: 11,0–14,8 · Lobo E: 6,0–9,5', en: 'R Lobe: 11.0–14.8 · L Lobe: 6.0–9.5', es: 'Lób. D: 11,0–14,8 · Lób. I: 6,0–9,5' }, minVal: 11.0, maxVal: 14.8, altMin: 6.0, altMax: 9.5 },
     ],
   },
   {
     id: 'ped-baco',
-    organ: { pt: 'Baço (Eixo Longitudinal)', en: 'Spleen (Longitudinal Span)', es: 'Bazo (Eje Longitudinal)' },
+    organ: { pt: 'Baço', en: 'Spleen', es: 'Bazo' },
     parameter: { pt: 'Maior comprimento esplênico', en: 'Maximum splenic length', es: 'Longitud esplénica máxima' },
     unit: 'cm',
     calculatorType: 'spleen',
@@ -731,7 +752,7 @@ export const PEDIATRIC_ORGAN_TABLES: PediatricOrganTable[] = [
   },
   {
     id: 'ped-vesicula',
-    organ: { pt: 'Vesícula & Colédoco', en: 'Gallbladder & Common Bile Duct', es: 'Vesícula y Colédoco' },
+    organ: { pt: 'Vesícula & Colédoco', en: 'Gallbladder & CBD', es: 'Vesícula & Colédoco' },
     parameter: { pt: 'Colédoco (mm) · Parede < 3 mm', en: 'CBD (mm) · Wall < 3 mm', es: 'Colédoco (mm) · Pared < 3 mm' },
     unit: 'mm',
     generalNote: {
@@ -797,7 +818,7 @@ export const PEDIATRIC_ORGAN_TABLES: PediatricOrganTable[] = [
   },
   {
     id: 'ped-bexiga',
-    organ: { pt: 'Bexiga & Capacidade Vesical', en: 'Urinary Bladder & Capacity', es: 'Vejiga y Capacidad Vesical' },
+    organ: { pt: 'Bexiga', en: 'Bladder', es: 'Vejiga' },
     parameter: { pt: 'Capacidade esperada (mL) · Parede ≤ 3 mm', en: 'Expected capacity (mL) · Wall ≤ 3 mm', es: 'Capacidad esperada (mL) · Pared ≤ 3 mm' },
     unit: 'mL / mm',
     calculatorType: 'bladder',
@@ -820,8 +841,8 @@ export const PEDIATRIC_ORGAN_TABLES: PediatricOrganTable[] = [
   },
   {
     id: 'ped-tgi',
-    organ: { pt: 'Tubo Digestivo (Piloro & Apêndice)', en: 'GI Tract (Pylorus & Appendix)', es: 'Tubo Digestivo (Píloro y Apéndice)' },
-    parameter: { pt: 'Músculo pilórico & diâmetro apendicular (mm)', en: 'Pyloric muscle & appendiceal diameter (mm)', es: 'Músculo pilórico y diámetro apendicular (mm)' },
+    organ: { pt: 'Tubo Digestivo', en: 'GI Tract', es: 'Tubo Digestivo' },
+    parameter: { pt: 'Músculo pilórico & diâmetro apendicular (mm)', en: 'Pyloric muscle & appendiceal diameter (mm)', es: 'Músculo pilórico & diámetro apendicular (mm)' },
     unit: 'mm',
     generalNote: {
       pt: 'Estenose hipertrófica do piloro: músculo ≥ 3,0 mm e canal ≥ 15–17 mm. Apendicite: diâmetro ≥ 6,0 mm não compressível.',
@@ -841,8 +862,8 @@ export const PEDIATRIC_ORGAN_TABLES: PediatricOrganTable[] = [
   },
   {
     id: 'ped-pelve',
-    organ: { pt: 'Útero & Ovários (Pediátrico)', en: 'Uterus & Ovaries (Pediatric)', es: 'Útero y Ovarios (Pediátrico)' },
-    parameter: { pt: 'Comprimento uterino (cm) & volume ovariano (cm³)', en: 'Uterine length (cm) & ovarian volume (cm³)', es: 'Longitud uterina (cm) y volumen ovárico (cm³)' },
+    organ: { pt: 'Útero & Ovários', en: 'Uterus & Ovaries', es: 'Útero & Ovarios' },
+    parameter: { pt: 'Comprimento uterino (cm) & volume ovariano (cm³)', en: 'Uterine length (cm) & ovarian volume (cm³)', es: 'Longitud uterina (cm) & volumen ovárico (cm³)' },
     unit: 'cm / cm³',
     calculatorType: 'ellipsoid',
     volUnit: 'cm³',
@@ -864,8 +885,32 @@ export const PEDIATRIC_ORGAN_TABLES: PediatricOrganTable[] = [
     ],
   },
   {
+    id: 'ped-testiculos',
+    organ: { pt: 'Testículos', en: 'Testicles', es: 'Testículos' },
+    parameter: { pt: 'Volume testicular (mL · Lambert) & comprimento (cm)', en: 'Testicular volume (mL · Lambert) & length (cm)', es: 'Volumen testicular (mL · Lambert) & longitud (cm)' },
+    unit: 'mL / cm',
+    calculatorType: 'testicle',
+    volUnit: 'mL',
+    density: 1.04,
+    generalNote: {
+      pt: 'Volume ultrassonográfico padrão (fórmula de Lambert): C × AP × T × 0,71. Volume ≥ 4,0 mL marca início puberal (Tanner G2). Assimetria > 20% merece investigação (ex.: varicocele).',
+      en: 'Standard ultrasound volume (Lambert formula): L × AP × W × 0.71. Volume ≥ 4.0 mL marks pubertal onset (Tanner G2). Side asymmetry > 20% warrants evaluation (e.g., varicocele).',
+      es: 'Volumen ecográfico estándar (fórmula de Lambert): L × AP × T × 0,71. Volumen ≥ 4,0 mL marca inicio puberal (Tanner G2). Asimetría > 20% requiere evaluación (ej.: varicocele).',
+    },
+    rows: [
+      { ageBand: 'newborn', normalRange: { pt: 'Vol: 0,25–0,60 mL · Comp: 1,0–1,4 cm', en: 'Vol: 0.25–0.60 mL · Len: 1.0–1.4 cm', es: 'Vol: 0,25–0,60 mL · Long: 1,0–1,4 cm' }, minVal: 1.0, maxVal: 1.4, volMin: 0.25, volMax: 0.6 },
+      { ageBand: 'infant1to6m', normalRange: { pt: 'Vol: 0,40–0,90 mL · Comp: 1,2–1,6 cm', en: 'Vol: 0.40–0.90 mL · Len: 1.2–1.6 cm', es: 'Vol: 0,40–0,90 mL · Long: 1,2–1,6 cm' }, minVal: 1.2, maxVal: 1.6, volMin: 0.4, volMax: 0.9, note: { pt: 'Discreto aumento fisiológico na minipuberdade (1–5m)', en: 'Mild physiological increase during minipuberty (1–5m)', es: 'Leve aumento fisiológico en la minipubertad (1–5m)' } },
+      { ageBand: 'infant6to12m', normalRange: { pt: 'Vol: 0,35–0,85 mL · Comp: 1,2–1,6 cm', en: 'Vol: 0.35–0.85 mL · Len: 1.2–1.6 cm', es: 'Vol: 0,35–0,85 mL · Long: 1,2–1,6 cm' }, minVal: 1.2, maxVal: 1.6, volMin: 0.35, volMax: 0.85 },
+      { ageBand: 'toddler1to3y', normalRange: { pt: 'Vol: 0,40–1,0 mL · Comp: 1,3–1,8 cm', en: 'Vol: 0.40–1.0 mL · Len: 1.3–1.8 cm', es: 'Vol: 0,40–1,0 mL · Long: 1,3–1,8 cm' }, minVal: 1.3, maxVal: 1.8, volMin: 0.4, volMax: 1.0 },
+      { ageBand: 'child4to6y', normalRange: { pt: 'Vol: 0,50–1,2 mL · Comp: 1,5–2,0 cm', en: 'Vol: 0.50–1.2 mL · Len: 1.5–2.0 cm', es: 'Vol: 0,50–1,2 mL · Long: 1,5–2,0 cm' }, minVal: 1.5, maxVal: 2.0, volMin: 0.5, volMax: 1.2 },
+      { ageBand: 'child7to10y', normalRange: { pt: 'Vol: 0,70–2,0 mL · Comp: 1,7–2,4 cm', en: 'Vol: 0.70–2.0 mL · Len: 1.7–2.4 cm', es: 'Vol: 0,70–2,0 mL · Long: 1,7–2,4 cm' }, minVal: 1.7, maxVal: 2.4, volMin: 0.7, volMax: 2.0 },
+      { ageBand: 'preteen11to14y', normalRange: { pt: 'Vol: 2,0–10,0 mL · Comp: 2,3–3,8 cm', en: 'Vol: 2.0–10.0 mL · Len: 2.3–3.8 cm', es: 'Vol: 2,0–10,0 mL · Long: 2,3–3,8 cm' }, minVal: 2.3, maxVal: 3.8, volMin: 2.0, volMax: 10.0, note: { pt: 'Início puberal (Tanner G2): volume ≥ 4,0 mL', en: 'Pubertal onset (Tanner G2): volume ≥ 4.0 mL', es: 'Inicio puberal (Tanner G2): volumen ≥ 4,0 mL' } },
+      { ageBand: 'teen15to17y', normalRange: { pt: 'Vol: 8,0–18,0 mL · Comp: 3,4–4,8 cm', en: 'Vol: 8.0–18.0 mL · Len: 3.4–4.8 cm', es: 'Vol: 8,0–18,0 mL · Long: 3,4–4,8 cm' }, minVal: 3.4, maxVal: 4.8, volMin: 8.0, volMax: 18.0 },
+    ],
+  },
+  {
     id: 'ped-transfontanela',
-    organ: { pt: 'Transfontanela (Cérebro)', en: 'Cranial (Transfontanellar)', es: 'Transfontanelar (Cerebro)' },
+    organ: { pt: 'Transfontanela', en: 'Transfontanellar', es: 'Transfontanelar' },
     parameter: { pt: 'Corno frontal ventrículo lateral & IR ACA', en: 'Frontal horn width & ACA RI', es: 'Asta frontal ventrículo lateral e IR ACA' },
     unit: 'mm',
     generalNote: {
@@ -892,18 +937,25 @@ export const ADULT_MEASUREMENTS: ReferenceMeasurement[] = [
     group: 'adult',
     category: { pt: 'Fígado', en: 'Liver', es: 'Hígado' },
     structure: {
-      pt: 'Lobo Hepático Direito (Linha Hemiclavicular)',
-      en: 'Right Hepatic Lobe (Midclavicular Line)',
-      es: 'Lóbulo Hepático Derecho (Línea Medioclavicular)',
+      pt: 'Fígado — Lobo Direito (LHC) & Lobo Esquerdo',
+      en: 'Liver — Right Lobe (MCL) & Left Lobe',
+      es: 'Hígado — Lóbulo Derecho (LMC) e Izquierdo',
     },
-    normalRange: { pt: '≤ 15,0 a 15,5', en: '≤ 15.0 to 15.5', es: '≤ 15,0 a 15,5' },
+    normalRange: {
+      pt: 'Lobo D (LHC): ≤ 15,5 · Lobo E (CC): ≤ 10,0 · Lobo E (AP): ≤ 7,0',
+      en: 'R Lobe (MCL): ≤ 15.5 · L Lobe (CC): ≤ 10.0 · L Lobe (AP): ≤ 7.0',
+      es: 'Lób. D (LMC): ≤ 15,5 · Lób. I (CC): ≤ 10,0 · Lób. I (AP): ≤ 7,0',
+    },
     unit: 'cm',
     minVal: 10.0,
     maxVal: 15.5,
+    altMin: 5.0,
+    altMax: 10.0,
+    calculatorType: 'liver',
     clinicalNote: {
-      pt: 'Medidas > 16,0 cm sugerem hepatomegalia. Lobo esquerdo AP normal ≤ 6,0–7,0 cm.',
-      en: 'Measurements > 16.0 cm indicate hepatomegaly. Normal left lobe AP ≤ 6.0–7.0 cm.',
-      es: 'Medidas > 16,0 cm sugieren hepatomegalia. Lóbulo izquierdo AP normal ≤ 6,0–7,0 cm.',
+      pt: 'Lobo direito > 16,0 cm sugere hepatomegalia. Lobo esquerdo aumentado se CC > 10,0 cm ou AP > 7,0 cm. Relação lobo caudado/direito (C/RL) normal < 0,65.',
+      en: 'Right lobe > 16.0 cm suggests hepatomegaly. Left lobe enlarged if CC > 10.0 cm or AP > 7.0 cm. Normal caudate-to-right-lobe ratio < 0.65.',
+      es: 'Lóbulo derecho > 16,0 cm sugiere hepatomegalia. Lóbulo izquierdo aumentado si CC > 10,0 cm o AP > 7,0 cm. Relación lóbulo caudado/derecho < 0,65.',
     },
   },
   {
@@ -928,7 +980,7 @@ export const ADULT_MEASUREMENTS: ReferenceMeasurement[] = [
   {
     id: 'adu-vesicula-parede',
     group: 'adult',
-    category: { pt: 'Vesícula e Vias Biliares', en: 'Gallbladder & Biliary Tract', es: 'Vesícula y Vías Biliares' },
+    category: { pt: 'Vesícula & Vias Biliares', en: 'Gallbladder & Biliary Tract', es: 'Vesícula & Vías Biliares' },
     structure: { pt: 'Parede da Vesícula Biliar', en: 'Gallbladder Wall Thickness', es: 'Pared de la Vesícula Biliar' },
     normalRange: { pt: '≤ 3,0', en: '≤ 3.0', es: '≤ 3,0' },
     unit: 'mm',
@@ -943,7 +995,7 @@ export const ADULT_MEASUREMENTS: ReferenceMeasurement[] = [
   {
     id: 'adu-coledoco',
     group: 'adult',
-    category: { pt: 'Vesícula e Vias Biliares', en: 'Gallbladder & Biliary Tract', es: 'Vesícula y Vías Biliares' },
+    category: { pt: 'Vesícula & Vias Biliares', en: 'Gallbladder & Biliary Tract', es: 'Vesícula & Vías Biliares' },
     structure: { pt: 'Colédoco (Via Biliar Principal)', en: 'Common Bile Duct (CBD)', es: 'Colédoco (Vía Biliar Principal)' },
     normalRange: {
       pt: '≤ 6,0 (até 8–10 mm em idosos ou pós-colecistectomia)',
@@ -1002,26 +1054,30 @@ export const ADULT_MEASUREMENTS: ReferenceMeasurement[] = [
   {
     id: 'adu-rim',
     group: 'adult',
-    category: { pt: 'Rins e Vias Urinárias', en: 'Kidneys & Urinary Tract', es: 'Riñones y Vías Urinarias' },
-    structure: { pt: 'Comprimento Renal Bipolar', en: 'Bipolar Renal Length', es: 'Longitud Renal Bipolar' },
-    normalRange: { pt: '9,0 a 12,5', en: '9.0 to 12.5', es: '9,0 a 12,5' },
-    unit: 'cm',
+    category: { pt: 'Rins & Vias Urinárias', en: 'Kidneys & Urinary Tract', es: 'Riñones & Vías Urinarias' },
+    structure: { pt: 'Rins (Comprimento Bipolar & Volume)', en: 'Kidneys (Bipolar Length & Volume)', es: 'Riñones (Longitud Bipolar & Volumen)' },
+    normalRange: {
+      pt: 'Comp: 9,0 a 12,5 cm · Vol: 110 a 195 cm³ (por rim)',
+      en: 'Len: 9.0 to 12.5 cm · Vol: 110 to 195 cm³ (per kidney)',
+      es: 'Long: 9,0 a 12,5 cm · Vol: 110 a 195 cm³ (por riñón)',
+    },
+    unit: 'cm / cm³',
     minVal: 9.0,
     maxVal: 12.5,
-    calculatorType: 'ellipsoid',
+    calculatorType: 'kidney',
     volumeMin: 110,
     volumeMax: 195,
     density: 1.05,
     clinicalNote: {
-      pt: 'Espessura parenquimatosa 14–20 mm; córtex 7–11 mm; assimetria normal < 1,5 cm.',
-      en: 'Parenchymal thickness 14–20 mm; cortex 7–11 mm; normal side difference < 1.5 cm.',
-      es: 'Espesor parenquimatoso 14–20 mm; corteza 7–11 mm; asimetría normal < 1,5 cm.',
+      pt: 'Espessura parenquimatosa 14–20 mm; córtex 7–11 mm; assimetria normal < 1,5 cm ou < 20% em volume.',
+      en: 'Parenchymal thickness 14–20 mm; cortex 7–11 mm; normal side difference < 1.5 cm or < 20% in volume.',
+      es: 'Espesor parenquimatoso 14–20 mm; corteza 7–11 mm; asimetría normal < 1,5 cm o < 20% en volumen.',
     },
   },
   {
     id: 'adu-pelve-renal',
     group: 'adult',
-    category: { pt: 'Rins e Vias Urinárias', en: 'Kidneys & Urinary Tract', es: 'Riñones y Vías Urinarias' },
+    category: { pt: 'Rins & Vias Urinárias', en: 'Kidneys & Urinary Tract', es: 'Riñones & Vías Urinarias' },
     structure: { pt: 'Pelve Renal (Diâmetro AP)', en: 'Renal Pelvis (AP Diameter)', es: 'Pelvis Renal (Diámetro AP)' },
     normalRange: { pt: '< 10,0', en: '< 10.0', es: '< 10,0' },
     unit: 'mm',
@@ -1036,8 +1092,8 @@ export const ADULT_MEASUREMENTS: ReferenceMeasurement[] = [
   {
     id: 'adu-bexiga',
     group: 'adult',
-    category: { pt: 'Bexiga e Próstata', en: 'Bladder & Prostate', es: 'Vejiga y Próstata' },
-    structure: { pt: 'Parede Vesical & Resíduo Pós-Miccional', en: 'Bladder Wall & Post-Void Residual', es: 'Pared Vesical y Residuo Posmiccional' },
+    category: { pt: 'Bexiga & Próstata', en: 'Bladder & Prostate', es: 'Vejiga & Próstata' },
+    structure: { pt: 'Parede Vesical & Resíduo Pós-Miccional', en: 'Bladder Wall & Post-Void Residual', es: 'Pared Vesical & Residuo Posmiccional' },
     normalRange: {
       pt: 'Parede cheia ≤ 3,0 mm · Vazia ≤ 5,0 mm · Resíduo < 50 mL',
       en: 'Full wall ≤ 3.0 mm · Empty ≤ 5.0 mm · PVR < 50 mL',
@@ -1056,7 +1112,7 @@ export const ADULT_MEASUREMENTS: ReferenceMeasurement[] = [
   {
     id: 'adu-prostata',
     group: 'adult',
-    category: { pt: 'Bexiga e Próstata', en: 'Bladder & Prostate', es: 'Vejiga y Próstata' },
+    category: { pt: 'Bexiga & Próstata', en: 'Bladder & Prostate', es: 'Vejiga & Próstata' },
     structure: { pt: 'Próstata (Volume Estimado)', en: 'Prostate (Estimated Volume)', es: 'Próstata (Volumen Estimado)' },
     normalRange: { pt: '≤ 25 a 30 (~40 × 30 × 25 mm)', en: '≤ 25 to 30 (~40 × 30 × 25 mm)', es: '≤ 25 a 30 (~40 × 30 × 25 mm)' },
     unit: 'cm³ / g',
@@ -1073,10 +1129,33 @@ export const ADULT_MEASUREMENTS: ReferenceMeasurement[] = [
     },
   },
   {
+    id: 'adu-testiculos',
+    group: 'adult',
+    category: { pt: 'Bolsa Escrotal & Testículos', en: 'Scrotum & Testicles', es: 'Escroto & Testículos' },
+    structure: { pt: 'Testículos (Volume & Dimensões)', en: 'Testicles (Volume & Dimensions)', es: 'Testículos (Volumen & Dimensiones)' },
+    normalRange: {
+      pt: 'Vol: 12,0 a 25,0 mL (Lambert) · 3,5–5,0 × 2,5–3,0 × 2,0–3,0 cm',
+      en: 'Vol: 12.0 to 25.0 mL (Lambert) · 3.5–5.0 × 2.5–3.0 × 2.0–3.0 cm',
+      es: 'Vol: 12,0 a 25,0 mL (Lambert) · 3,5–5,0 × 2,5–3,0 × 2,0–3,0 cm',
+    },
+    unit: 'mL / cm',
+    minVal: 12.0,
+    maxVal: 25.0,
+    calculatorType: 'testicle',
+    volumeMin: 12.0,
+    volumeMax: 25.0,
+    density: 1.04,
+    clinicalNote: {
+      pt: 'Fórmula de Lambert (C × AP × T × 0,71) é o padrão ultrassonográfico. Volume < 12 mL sugere hipotrofia; assimetria > 20% merece investigação (ex.: varicocele). Cabeça do epidídimo normal ≤ 10–12 mm.',
+      en: 'Lambert formula (L × AP × W × 0.71) is the ultrasound standard. Volume < 12 mL suggests hypotrophy; asymmetry > 20% warrants evaluation (e.g., varicocele). Normal epididymal head ≤ 10–12 mm.',
+      es: 'La fórmula de Lambert (L × AP × T × 0,71) es el estándar ecográfico. Volumen < 12 mL sugiere hipotrofia; asimetría > 20% requiere estudio (ej.: varicocele). Cabeza del epidídimo normal ≤ 10–12 mm.',
+    },
+  },
+  {
     id: 'adu-tireoide',
     group: 'adult',
     category: { pt: 'Tireoide', en: 'Thyroid', es: 'Tiroides' },
-    structure: { pt: 'Lobos, Istmo e Volume Total', en: 'Lobes, Isthmus & Total Volume', es: 'Lóbulos, Istmo y Volumen Total' },
+    structure: { pt: 'Lobos, Istmo & Volume Total', en: 'Lobes, Isthmus & Total Volume', es: 'Lóbulos, Istmo & Volumen Total' },
     normalRange: {
       pt: 'Vol: 6 a 18 mL · Lobo: 40–60 × 13–18 mm · Istmo ≤ 4–5 mm',
       en: 'Vol: 6 to 18 mL · Lobe: 40–60 × 13–18 mm · Isthmus ≤ 4–5 mm',
@@ -1098,30 +1177,30 @@ export const ADULT_MEASUREMENTS: ReferenceMeasurement[] = [
   {
     id: 'adu-utero',
     group: 'adult',
-    category: { pt: 'Útero e Ovários', en: 'Uterus & Ovaries', es: 'Útero y Ovarios' },
-    structure: { pt: 'Útero (Comprimento e Volume)', en: 'Uterus (Length & Volume)', es: 'Útero (Longitud y Volumen)' },
+    category: { pt: 'Útero & Ovários', en: 'Uterus & Ovaries', es: 'Útero & Ovarios' },
+    structure: { pt: 'Útero Adulto (Por Paridade & Status)', en: 'Adult Uterus (By Parity & Status)', es: 'Útero Adulto (Por Paridad & Estado)' },
     normalRange: {
-      pt: 'Menacme: 6–9 cm (30–90 cm³) · Pós-menopausa: 3,5–6,0 cm',
-      en: 'Premenopausal: 6–9 cm (30–90 cm³) · Postmenopausal: 3.5–6.0 cm',
-      es: 'Edad fértil: 6–9 cm (30–90 cm³) · Posmenopausia: 3,5–6,0 cm',
+      pt: 'Nulípara: 25–80 cm³ · 1–2 partos: 50–115 cm³ · Multípara ≥ 3: 70–145 cm³ · Pós-menopausa: 10–40 cm³',
+      en: 'Nulliparous: 25–80 cm³ · 1–2 births: 50–115 cm³ · Multiparous ≥ 3: 70–145 cm³ · Postmenopausal: 10–40 cm³',
+      es: 'Nulípara: 25–80 cm³ · 1–2 partos: 50–115 cm³ · Multípara ≥ 3: 70–145 cm³ · Posmenopausia: 10–40 cm³',
     },
-    unit: 'cm / cm³',
-    minVal: 6.0,
-    maxVal: 9.0,
-    calculatorType: 'ellipsoid',
-    volumeMin: 30,
-    volumeMax: 90,
+    unit: 'cm³',
+    minVal: 25,
+    maxVal: 145,
+    calculatorType: 'uterus_adult',
+    volumeMin: 25,
+    volumeMax: 80,
     density: 1.05,
     clinicalNote: {
-      pt: 'Multíparas podem apresentar volume uterino fisiológico de até 110–120 cm³.',
-      en: 'Multiparous women may have physiological uterine volumes up to 110–120 cm³.',
-      es: 'Mujeres multíparas pueden tener volumen uterino fisiológico de hasta 110–120 cm³.',
+      pt: 'Comprimento habitual: Nulípara 6,0–8,5 cm | 1–2 partos 7,0–9,5 cm | Multípara ≥ 3 partos 8,0–10,5 cm | Pós-menopausa 3,5–6,5 cm. Use a calculadora abaixo para comparar conforme a paridade.',
+      en: 'Typical length: Nulliparous 6.0–8.5 cm | 1–2 births 7.0–9.5 cm | Multiparous ≥ 3 births 8.0–10.5 cm | Postmenopausal 3.5–6.5 cm. Use the calculator below to select parity.',
+      es: 'Longitud habitual: Nulípara 6,0–8,5 cm | 1–2 partos 7,0–9,5 cm | Multípara ≥ 3 partos 8,0–10,5 cm | Posmenopausia 3,5–6,5 cm. Use la calculadora abajo para elegir la paridad.',
     },
   },
   {
     id: 'adu-endometrio',
     group: 'adult',
-    category: { pt: 'Útero e Ovários', en: 'Uterus & Ovaries', es: 'Útero y Ovarios' },
+    category: { pt: 'Útero & Ovários', en: 'Uterus & Ovaries', es: 'Útero & Ovarios' },
     structure: { pt: 'Eco Endometrial (Espessura)', en: 'Endometrial Stripe Thickness', es: 'Eco Endometrial (Espesor)' },
     normalRange: {
       pt: 'Proliferativa: 4–8 · Secretora: 8–14 · Pós-menopausa sem TRH: ≤ 4–5',
@@ -1140,7 +1219,7 @@ export const ADULT_MEASUREMENTS: ReferenceMeasurement[] = [
   {
     id: 'adu-ovarios',
     group: 'adult',
-    category: { pt: 'Útero e Ovários', en: 'Uterus & Ovaries', es: 'Útero y Ovarios' },
+    category: { pt: 'Útero & Ovários', en: 'Uterus & Ovaries', es: 'Útero & Ovarios' },
     structure: { pt: 'Ovários (Volume)', en: 'Ovarian Volume', es: 'Ovarios (Volumen)' },
     normalRange: {
       pt: 'Menacme: 3,0 a 10,0 cm³ · Pós-menopausa: < 3,0 cm³',
@@ -1163,7 +1242,7 @@ export const ADULT_MEASUREMENTS: ReferenceMeasurement[] = [
   {
     id: 'adu-aorta',
     group: 'adult',
-    category: { pt: 'Aorta e Vascular', en: 'Aorta & Vascular', es: 'Aorta y Vascular' },
+    category: { pt: 'Aorta & Vascular', en: 'Aorta & Vascular', es: 'Aorta & Vascular' },
     structure: {
       pt: 'Aorta Abdominal Infrarrenal (Diâmetro AP)',
       en: 'Infrarenal Abdominal Aorta (AP Diameter)',
@@ -1186,7 +1265,7 @@ export const ADULT_MEASUREMENTS: ReferenceMeasurement[] = [
   {
     id: 'adu-carotida',
     group: 'adult',
-    category: { pt: 'Aorta e Vascular', en: 'Aorta & Vascular', es: 'Aorta y Vascular' },
+    category: { pt: 'Aorta & Vascular', en: 'Aorta & Vascular', es: 'Aorta & Vascular' },
     structure: {
       pt: 'Artéria Carótida Interna (PSV / EMI)',
       en: 'Internal Carotid Artery (PSV / IMT)',
@@ -1210,9 +1289,9 @@ export const ADULT_MEASUREMENTS: ReferenceMeasurement[] = [
     id: 'adu-volume-geral',
     group: 'adult',
     category: {
-      pt: 'Lesões, Cistos e Coleções',
+      pt: 'Lesões, Cistos & Coleções',
       en: 'Lesions, Cysts & Collections',
-      es: 'Lesiones, Quistes y Colecciones',
+      es: 'Lesiones, Quistes & Colecciones',
     },
     structure: {
       pt: 'Cisto / Nódulo / Coleção (Volume Elipsoide Geral)',

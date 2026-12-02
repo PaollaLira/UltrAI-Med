@@ -71,8 +71,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
         session?.name || activeReport.radiologistName || t.report.defaultPhysician,
       physicianCRM: isStudentAccount
         ? ''
-        : session?.crm ||
-          activeReport.crm ||
+        : (session?.crm || activeReport.crm || '').trim().toUpperCase() ||
           (lang === 'en'
             ? 'MD / License 123456'
             : lang === 'es'

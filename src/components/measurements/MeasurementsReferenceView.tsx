@@ -150,18 +150,34 @@ export const MeasurementsReferenceView: React.FC = () => {
     const calcButtonLabel = isCalcOpen
       ? tr('Ocultar calculadora', 'Hide calculator', 'Ocultar calculadora')
       : item.calculatorType === 'fetal_weight'
-        ? tr('Calcular peso fetal (Hadlock)', 'Calculate fetal weight (Hadlock)', 'Calcular peso fetal (Hadlock)')
+        ? tr('Calcular peso fetal & semanas (Hadlock)', 'Calculate fetal weight & GA (Hadlock)', 'Calcular peso fetal y semanas (Hadlock)')
         : item.calculatorType === 'fetal_msd'
           ? tr('Calcular DMS & IG inicial', 'Calculate MSD & early GA', 'Calcular DMS y EG inicial')
           : item.calculatorType === 'fetal_crl'
             ? tr('Calcular IG & DPP (CCN)', 'Calculate GA & EDD (CRL)', 'Calcular EG y FPP (LCC)')
-            : item.calculatorType === 'fetal_afi'
-              ? tr('Calcular ILA (4 quadrantes)', 'Calculate AFI (4 quadrants)', 'Calcular ILA (4 cuadrantes)')
-              : item.calculatorType === 'fetal_cpr'
-                ? tr('Calcular RCP (ACM / AU)', 'Calculate CPR (MCA / UA)', 'Calcular RCP (ACM / AU)')
-                : item.calculatorType === 'spleen'
-                  ? tr('Calcular índice esplênico & volume', 'Calculate splenic index & volume', 'Calcular índice esplénico y volumen')
-                  : tr('Calcular volume / peso', 'Calculate volume / weight', 'Calcular volumen / peso');
+            : item.calculatorType === 'fetal_bpd'
+              ? tr('Calcular semanas por DBP (Hadlock)', 'Calculate GA by BPD (Hadlock)', 'Calcular semanas por DBP (Hadlock)')
+              : item.calculatorType === 'fetal_hc'
+                ? tr('Calcular semanas por CC (Hadlock)', 'Calculate GA by HC (Hadlock)', 'Calcular semanas por CC (Hadlock)')
+                : item.calculatorType === 'fetal_ac'
+                  ? tr('Calcular semanas por CA (Hadlock)', 'Calculate GA by AC (Hadlock)', 'Calcular semanas por CA (Hadlock)')
+                  : item.calculatorType === 'fetal_fl'
+                    ? tr('Calcular semanas por CF (Hadlock)', 'Calculate GA by FL (Hadlock)', 'Calcular semanas por LF (Hadlock)')
+                    : item.calculatorType === 'fetal_afi'
+                      ? tr('Calcular ILA (4 quadrantes)', 'Calculate AFI (4 quadrants)', 'Calcular ILA (4 cuadrantes)')
+                      : item.calculatorType === 'fetal_cpr'
+                        ? tr('Calcular RCP (ACM / AU)', 'Calculate CPR (MCA / UA)', 'Calcular RCP (ACM / AU)')
+                        : item.calculatorType === 'kidney'
+                          ? tr('Calcular volume renal (D / E)', 'Calculate renal volume (R / L)', 'Calcular volumen renal (D / I)')
+                          : item.calculatorType === 'liver'
+                            ? tr('Avaliar lobos direito & esquerdo', 'Evaluate right & left lobes', 'Evaluar lóbulos derecho & izquierdo')
+                            : item.calculatorType === 'testicle'
+                              ? tr('Calcular volume testicular (Lambert)', 'Calculate testicular volume (Lambert)', 'Calcular volumen testicular (Lambert)')
+                              : item.calculatorType === 'uterus_adult'
+                                ? tr('Calcular volume por paridade', 'Calculate volume by parity', 'Calcular volumen por paridad')
+                                : item.calculatorType === 'spleen'
+                                  ? tr('Calcular índice esplênico & volume', 'Calculate splenic index & volume', 'Calcular índice esplénico y volumen')
+                                  : tr('Calcular volume / peso', 'Calculate volume / weight', 'Calcular volumen / peso');
 
     return (
       <div
@@ -266,13 +282,19 @@ export const MeasurementsReferenceView: React.FC = () => {
                     : item.volumeMax
                 }
                 volUnit={
-                  item.calculatorType === 'bladder' || item.calculatorType === 'thyroid'
+                  item.calculatorType === 'bladder' ||
+                  item.calculatorType === 'thyroid' ||
+                  item.calculatorType === 'testicle'
                     ? 'mL'
                     : item.calculatorType === 'fetal_weight'
                       ? 'g'
                       : 'cm³'
                 }
                 density={item.density}
+                primaryMin={item.minVal}
+                primaryMax={item.maxVal}
+                secondaryMin={item.altMin}
+                secondaryMax={item.altMax}
               />
             )}
           </div>
@@ -680,9 +702,15 @@ export const MeasurementsReferenceView: React.FC = () => {
                           <span>
                             {activeCalculatorId === checkerKey
                               ? tr('Ocultar calculadora', 'Hide calculator', 'Ocultar calculadora')
-                              : table.calculatorType === 'spleen'
-                                ? tr('Calcular índice esplênico & volume', 'Calculate splenic index & volume', 'Calcular índice esplénico y volumen')
-                                : tr('Calcular volume / peso', 'Calculate volume / weight', 'Calcular volumen / peso')}
+                              : table.calculatorType === 'kidney'
+                                ? tr('Calcular volume renal (D / E)', 'Calculate renal volume (R / L)', 'Calcular volumen renal (D / I)')
+                                : table.calculatorType === 'liver'
+                                  ? tr('Avaliar lobos direito & esquerdo', 'Evaluate right & left lobes', 'Evaluar lóbulos derecho & izquierdo')
+                                  : table.calculatorType === 'testicle'
+                                    ? tr('Calcular volume testicular (Lambert)', 'Calculate testicular volume (Lambert)', 'Calcular volumen testicular (Lambert)')
+                                    : table.calculatorType === 'spleen'
+                                      ? tr('Calcular índice esplênico & volume', 'Calculate splenic index & volume', 'Calcular índice esplénico y volumen')
+                                      : tr('Calcular volume / peso', 'Calculate volume / weight', 'Calcular volumen / peso')}
                           </span>
                         </button>
                       )}
@@ -701,6 +729,10 @@ export const MeasurementsReferenceView: React.FC = () => {
                         volMax={currentRow.volMax}
                         volUnit={table.volUnit || 'cm³'}
                         density={table.density}
+                        primaryMin={currentRow.minVal}
+                        primaryMax={currentRow.maxVal}
+                        secondaryMin={currentRow.altMin}
+                        secondaryMax={currentRow.altMax}
                       />
                     )}
 

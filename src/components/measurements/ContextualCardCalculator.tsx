@@ -20,43 +20,142 @@ interface ContextualCardCalculatorProps {
   volUnit?: string;
   density?: number;
   contextLabel?: string;
+  primaryMin?: number;
+  primaryMax?: number;
+  secondaryMin?: number;
+  secondaryMax?: number;
 }
 
-const EFW_GA_ANCHORS: Array<{ week: number; grams: number }> = [
-  { week: 15, grams: 117 },
-  { week: 16, grams: 146 },
-  { week: 18, grams: 223 },
-  { week: 20, grams: 331 },
-  { week: 22, grams: 478 },
-  { week: 24, grams: 670 },
-  { week: 26, grams: 913 },
-  { week: 28, grams: 1210 },
-  { week: 30, grams: 1559 },
-  { week: 32, grams: 1953 },
-  { week: 34, grams: 2377 },
-  { week: 36, grams: 2813 },
-  { week: 38, grams: 3236 },
-  { week: 40, grams: 3619 },
-];
+type UterusParityKey = 'nulliparous' | 'parity1to2' | 'multiparous3plus' | 'postmenopausal';
 
-function estimateGaFromWeight(grams: number): string | null {
-  if (!Number.isFinite(grams) || grams < 90 || grams > 4500) return null;
-  if (grams <= EFW_GA_ANCHORS[0].grams) return '~15s';
-  const last = EFW_GA_ANCHORS[EFW_GA_ANCHORS.length - 1];
-  if (grams >= last.grams) return '≥ 40s';
-
-  for (let i = 0; i < EFW_GA_ANCHORS.length - 1; i++) {
-    const a = EFW_GA_ANCHORS[i];
-    const b = EFW_GA_ANCHORS[i + 1];
-    if (grams >= a.grams && grams <= b.grams) {
-      const ratio = (grams - a.grams) / (b.grams - a.grams);
-      const exactWeeks = a.week + ratio * (b.week - a.week);
-      const wholeWeeks = Math.floor(exactWeeks);
-      const days = Math.round((exactWeeks - wholeWeeks) * 7);
-      return `${wholeWeeks}s${days > 0 ? `${days}d` : ''}`;
-    }
+const UTERUS_PARITY_PROFILES: Record<
+  UterusParityKey,
+  {
+    label: { pt: string; en: string; es: string };
+    lenMin: number;
+    lenMax: number;
+    volMin: number;
+    volMax: number;
   }
-  return null;
+> = {
+  nulliparous: {
+    label: { pt: 'Nulípara', en: 'Nulliparous', es: 'Nulípara' },
+    lenMin: 6.0,
+    lenMax: 8.5,
+    volMin: 25,
+    volMax: 80,
+  },
+  parity1to2: {
+    label: { pt: '1–2 partos', en: '1–2 births', es: '1–2 partos' },
+    lenMin: 7.0,
+    lenMax: 9.5,
+    volMin: 50,
+    volMax: 115,
+  },
+  multiparous3plus: {
+    label: { pt: 'Multípara (≥ 3)', en: 'Multiparous (≥ 3)', es: 'Multípara (≥ 3)' },
+    lenMin: 8.0,
+    lenMax: 10.5,
+    volMin: 70,
+    volMax: 145,
+  },
+  postmenopausal: {
+    label: { pt: 'Pós-menopausa', en: 'Postmenopausal', es: 'Posmenopausia' },
+    lenMin: 3.5,
+    lenMax: 6.5,
+    volMin: 10,
+    volMax: 40,
+  },
+};
+
+type BiometryParam = 'bpd' | 'hc' | 'ac' | 'fl';
+
+const BIOMETRY_GA_CONFIG: Record<
+  BiometryParam,
+  {
+    minCm: number;
+    maxCm: number;
+    placeholderMm: string;
+    placeholderCm: string;
+    calcWeeks: (cm: number) => number;
+    code: { pt: string; en: string; es: string };
+    fullName: { pt: string; en: string; es: string };
+  }
+> = {
+  bpd: {
+    minCm: 2.0,
+    maxCm: 10.5,
+    placeholderMm: '60',
+    placeholderCm: '6,0',
+    calcWeeks: (cm) => 9.54 + 1.482 * cm + 0.1676 * cm * cm,
+    code: { pt: 'DBP', en: 'BPD', es: 'DBP' },
+    fullName: {
+      pt: 'Diâmetro Biparietal (DBP)',
+      en: 'Biparietal Diameter (BPD)',
+      es: 'Diámetro Biparietal (DBP)',
+    },
+  },
+  hc: {
+    minCm: 7.5,
+    maxCm: 38.0,
+    placeholderMm: '220',
+    placeholderCm: '22,0',
+    calcWeeks: (cm) => 8.96 + 0.54 * cm + 0.0003 * cm * cm * cm,
+    code: { pt: 'CC', en: 'HC', es: 'CC' },
+    fullName: {
+      pt: 'Circunferência Cefálica (CC)',
+      en: 'Head Circumference (HC)',
+      es: 'Circunferencia Cefálica (CC)',
+    },
+  },
+  ac: {
+    minCm: 5.5,
+    maxCm: 42.0,
+    placeholderMm: '195',
+    placeholderCm: '19,5',
+    calcWeeks: (cm) => 8.14 + 0.753 * cm + 0.0036 * cm * cm,
+    code: { pt: 'CA', en: 'AC', es: 'CA' },
+    fullName: {
+      pt: 'Circunferência Abdominal (CA)',
+      en: 'Abdominal Circumference (AC)',
+      es: 'Circunferencia Abdominal (CA)',
+    },
+  },
+  fl: {
+    minCm: 1.0,
+    maxCm: 8.5,
+    placeholderMm: '44',
+    placeholderCm: '4,4',
+    calcWeeks: (cm) => 10.35 + 2.46 * cm + 0.17 * cm * cm,
+    code: { pt: 'CF', en: 'FL', es: 'LF' },
+    fullName: {
+      pt: 'Comprimento do Fêmur (CF)',
+      en: 'Femur Length (FL)',
+      es: 'Longitud Femoral (LF)',
+    },
+  },
+};
+
+function calcBiometryGaWeeks(param: BiometryParam, cm: number): number | null {
+  const cfg = BIOMETRY_GA_CONFIG[param];
+  if (!Number.isFinite(cm) || cm < cfg.minCm || cm > cfg.maxCm) return null;
+  const weeks = cfg.calcWeeks(cm);
+  if (!Number.isFinite(weeks) || weeks < 11 || weeks > 44) return null;
+  return weeks;
+}
+
+function formatGaWeeksDays(weeksFloat: number, lang: AppLanguage): string {
+  const totalDays = Math.round(weeksFloat * 7);
+  const w = Math.floor(totalDays / 7);
+  const d = totalDays % 7;
+  return `${w}${lang === 'en' ? 'w' : 's'}${d > 0 ? `${d}d` : ''}`;
+}
+
+function formatEddFromGaWeeks(weeksFloat: number, lang: AppLanguage): string {
+  const totalDays = Math.round(weeksFloat * 7);
+  const eddDate = new Date(Date.now() + (280 - totalDays) * 86_400_000);
+  const locale = lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'pt-BR';
+  return eddDate.toLocaleDateString(locale);
 }
 
 function parseNum(raw: string): number | null {
@@ -75,6 +174,10 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
   volUnit = 'cm³',
   density,
   contextLabel,
+  primaryMin,
+  primaryMax,
+  secondaryMin,
+  secondaryMax,
 }) => {
   const tr = (pt: string, en: string, es: string) =>
     lang === 'en' ? en : lang === 'es' ? es : pt;
@@ -83,13 +186,19 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
     calculatorType === 'fetal_weight' ||
     calculatorType === 'fetal_msd' ||
     calculatorType === 'fetal_crl' ||
+    calculatorType === 'fetal_bpd' ||
+    calculatorType === 'fetal_hc' ||
+    calculatorType === 'fetal_ac' ||
+    calculatorType === 'fetal_fl' ||
     calculatorType === 'thyroid' ||
-    calculatorType === 'prostate'
+    calculatorType === 'prostate' ||
+    calculatorType === 'testicle'
       ? 'mm'
       : 'cm';
 
   const [unit, setUnit] = useState<'mm' | 'cm'>(defaultUnit);
   const [copied, setCopied] = useState(false);
+  const [uterusParity, setUterusParity] = useState<UterusParityKey>('nulliparous');
 
   // Standard 3-axis (L x AP x T) & optional second set (Left thyroid lobe OR Post-void bladder)
   const [len1, setLen1] = useState('');
@@ -215,6 +324,10 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
     let status: 'low' | 'high' | 'normal' = 'normal';
     if (min !== undefined && value < min) status = 'low';
     else if (max !== undefined && value > max) status = 'high';
+    const dec =
+      (min !== undefined && min > 0 && min < 1) || (max !== undefined && max > 0 && max < 1)
+        ? 2
+        : 1;
 
     if (status === 'low') {
       return (
@@ -222,9 +335,9 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
           <ArrowDown className="w-3.5 h-3.5 shrink-0" />
           <span>
             {tr(
-              `Abaixo da referência (< ${fmt(min!)} ${u})`,
-              `Below reference (< ${fmt(min!)} ${u})`,
-              `Por debajo de referencia (< ${fmt(min!)} ${u})`
+              `Abaixo da referência (< ${fmt(min!, dec)} ${u})`,
+              `Below reference (< ${fmt(min!, dec)} ${u})`,
+              `Por debajo de referencia (< ${fmt(min!, dec)} ${u})`
             )}
           </span>
         </div>
@@ -236,9 +349,9 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
           <ArrowUp className="w-3.5 h-3.5 shrink-0" />
           <span>
             {tr(
-              `Acima da referência (> ${fmt(max!)} ${u})`,
-              `Above reference (> ${fmt(max!)} ${u})`,
-              `Por encima de referencia (> ${fmt(max!)} ${u})`
+              `Acima da referência (> ${fmt(max!, dec)} ${u})`,
+              `Above reference (> ${fmt(max!, dec)} ${u})`,
+              `Por encima de referencia (> ${fmt(max!, dec)} ${u})`
             )}
           </span>
         </div>
@@ -250,14 +363,14 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
         <span>
           {min !== undefined && min > 0
             ? tr(
-                `Dentro da referência (${fmt(min)}–${fmt(max!)} ${u})`,
-                `Within reference (${fmt(min)}–${fmt(max!)} ${u})`,
-                `Dentro de referencia (${fmt(min)}–${fmt(max!)} ${u})`
+                `Dentro da referência (${fmt(min, dec)}–${fmt(max!, dec)} ${u})`,
+                `Within reference (${fmt(min, dec)}–${fmt(max!, dec)} ${u})`,
+                `Dentro de referencia (${fmt(min, dec)}–${fmt(max!, dec)} ${u})`
               )
             : tr(
-                `Dentro da referência (≤ ${fmt(max!)} ${u})`,
-                `Within reference (≤ ${fmt(max!)} ${u})`,
-                `Dentro de referencia (≤ ${fmt(max!)} ${u})`
+                `Dentro da referência (≤ ${fmt(max!, dec)} ${u})`,
+                `Within reference (≤ ${fmt(max!, dec)} ${u})`,
+                `Dentro de referencia (≤ ${fmt(max!, dec)} ${u})`
               )}
         </span>
       </div>
@@ -487,6 +600,127 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
               'Digite o CCN (2 a 84 mm) para obter a Idade Gestacional e a Data Provável do Parto.',
               'Enter CRL (2–84 mm) to calculate Gestational Age and Estimated Due Date.',
               'Ingrese el LCC (2–84 mm) para calcular la Edad Gestacional y Fecha Probable de Parto.'
+            )}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 0B-2. INDIVIDUAL BIOMETRY DATING (HADLOCK 1984: BPD / HC / AC / FL)
+  // =========================================================================
+  if (
+    calculatorType === 'fetal_bpd' ||
+    calculatorType === 'fetal_hc' ||
+    calculatorType === 'fetal_ac' ||
+    calculatorType === 'fetal_fl'
+  ) {
+    const paramKey: BiometryParam =
+      calculatorType === 'fetal_bpd'
+        ? 'bpd'
+        : calculatorType === 'fetal_hc'
+          ? 'hc'
+          : calculatorType === 'fetal_ac'
+            ? 'ac'
+            : 'fl';
+    const cfg = BIOMETRY_GA_CONFIG[paramKey];
+    const rawVal =
+      paramKey === 'bpd' ? bpd : paramKey === 'hc' ? hc : paramKey === 'ac' ? ac : fl;
+    const setRawVal =
+      paramKey === 'bpd'
+        ? setBpd
+        : paramKey === 'hc'
+          ? setHc
+          : paramKey === 'ac'
+            ? setAc
+            : setFl;
+
+    const parsed = parseNum(rawVal);
+    const valCm = parsed !== null ? toCm(parsed) : null;
+    const gaWeeksFloat = valCm !== null ? calcBiometryGaWeeks(paramKey, valCm) : null;
+    const gaLabel = gaWeeksFloat !== null ? formatGaWeeksDays(gaWeeksFloat, lang) : '';
+    const eddLabel = gaWeeksFloat !== null ? formatEddFromGaWeeks(gaWeeksFloat, lang) : '';
+
+    const measuredDisplay =
+      parsed !== null
+        ? unit === 'mm'
+          ? `${fmt(parsed)} mm`
+          : `${fmt(parsed)} cm`
+        : '';
+
+    const summaryText =
+      gaWeeksFloat !== null
+        ? `${cfg.code[lang]} ${measuredDisplay}: ${tr('IG estimada', 'Est. GA', 'EG estimada')} ${gaLabel} (Hadlock) · ${tr('DPP', 'EDD', 'FPP')} ${eddLabel}`
+        : '';
+
+    const rangeMinDisplay =
+      unit === 'mm' ? `${Math.round(cfg.minCm * 10)} mm` : `${fmt(cfg.minCm)} cm`;
+    const rangeMaxDisplay =
+      unit === 'mm' ? `${Math.round(cfg.maxCm * 10)} mm` : `${fmt(cfg.maxCm)} cm`;
+
+    return (
+      <div className="mt-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3">
+        {renderUnitHeader(
+          tr(
+            `Idade Gestacional por ${cfg.code.pt} (Hadlock)`,
+            `Gestational Age by ${cfg.code.en} (Hadlock)`,
+            `Edad Gestacional por ${cfg.code.es} (Hadlock)`
+          ),
+          Boolean(rawVal)
+        )}
+
+        <div className="max-w-xs">
+          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+            {cfg.fullName[lang]} ({unit})
+          </label>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={rawVal}
+            onChange={(e) => setRawVal(e.target.value)}
+            placeholder={unit === 'mm' ? cfg.placeholderMm : cfg.placeholderCm}
+            className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+          />
+        </div>
+
+        {gaWeeksFloat !== null ? (
+          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70 space-y-1">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {tr('IG estimada:', 'Estimated GA:', 'EG estimada:')}{' '}
+                  <span className="text-teal-700 dark:text-cyan-400">{gaLabel}</span>
+                </p>
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {tr('DPP (a partir de hoje):', 'EDD (from today):', 'FPP (desde hoy):')}{' '}
+                  <strong>{eddLabel}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopyText(summaryText)}
+                className="px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1 shrink-0"
+              >
+                {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? tr('Copiado', 'Copied', 'Copiado') : tr('Copiar', 'Copy', 'Copiar')}</span>
+              </button>
+            </div>
+          </div>
+        ) : valCm !== null ? (
+          <p className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+            {tr(
+              `Informe um valor de ${cfg.code.pt} entre ${rangeMinDisplay} e ${rangeMaxDisplay} (Hadlock 2º–3º trimestre).`,
+              `Enter a ${cfg.code.en} value between ${rangeMinDisplay} and ${rangeMaxDisplay} (Hadlock 2nd–3rd trimester).`,
+              `Ingrese un valor de ${cfg.code.es} entre ${rangeMinDisplay} y ${rangeMaxDisplay} (Hadlock 2.º–3.er trimestre).`
+            )}
+          </p>
+        ) : (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr(
+              `Digite o valor medido de ${cfg.code.pt} (${rangeMinDisplay} a ${rangeMaxDisplay}) para calcular a Idade Gestacional em semanas e dias.`,
+              `Enter the measured ${cfg.code.en} (${rangeMinDisplay}–${rangeMaxDisplay}) to calculate Gestational Age in weeks and days.`,
+              `Ingrese el valor medido de ${cfg.code.es} (${rangeMinDisplay} a ${rangeMaxDisplay}) para calcular la Edad Gestacional en semanas y días.`
             )}
           </p>
         )}
@@ -735,7 +969,7 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
   }
 
   // =========================================================================
-  // 1. FETAL WEIGHT CALCULATOR (HADLOCK IV / III / II)
+  // 1. FETAL WEIGHT & BIOMETRIC GESTATIONAL AGE CALCULATOR (HADLOCK)
   // =========================================================================
   if (calculatorType === 'fetal_weight') {
     const vBpd = parseNum(bpd);
@@ -747,6 +981,50 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
     const hcCm = vHc ? toCm(vHc) : null;
     const acCm = vAc ? toCm(vAc) : null;
     const flCm = vFl ? toCm(vFl) : null;
+
+    const gaBpd = bpdCm ? calcBiometryGaWeeks('bpd', bpdCm) : null;
+    const gaHc = hcCm ? calcBiometryGaWeeks('hc', hcCm) : null;
+    const gaAc = acCm ? calcBiometryGaWeeks('ac', acCm) : null;
+    const gaFl = flCm ? calcBiometryGaWeeks('fl', flCm) : null;
+
+    const individualGas: Array<{ code: string; weeks: number; label: string }> = [];
+    if (gaBpd !== null) {
+      individualGas.push({
+        code: BIOMETRY_GA_CONFIG.bpd.code[lang],
+        weeks: gaBpd,
+        label: formatGaWeeksDays(gaBpd, lang),
+      });
+    }
+    if (gaHc !== null) {
+      individualGas.push({
+        code: BIOMETRY_GA_CONFIG.hc.code[lang],
+        weeks: gaHc,
+        label: formatGaWeeksDays(gaHc, lang),
+      });
+    }
+    if (gaAc !== null) {
+      individualGas.push({
+        code: BIOMETRY_GA_CONFIG.ac.code[lang],
+        weeks: gaAc,
+        label: formatGaWeeksDays(gaAc, lang),
+      });
+    }
+    if (gaFl !== null) {
+      individualGas.push({
+        code: BIOMETRY_GA_CONFIG.fl.code[lang],
+        weeks: gaFl,
+        label: formatGaWeeksDays(gaFl, lang),
+      });
+    }
+
+    const compositeGaWeeks =
+      individualGas.length > 0
+        ? individualGas.reduce((acc, item) => acc + item.weeks, 0) / individualGas.length
+        : null;
+    const compositeGaLabel =
+      compositeGaWeeks !== null ? formatGaWeeksDays(compositeGaWeeks, lang) : null;
+    const compositeEddLabel =
+      compositeGaWeeks !== null ? formatEddFromGaWeeks(compositeGaWeeks, lang) : null;
 
     let efwGrams: number | null = null;
     let formulaUsed = '';
@@ -784,27 +1062,43 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
       formulaUsed = 'Hadlock II (DBP + CA + CF)';
     }
 
-    const estGa = efwGrams ? estimateGaFromWeight(efwGrams) : null;
     const hasAny = Boolean(bpd || hc || ac || fl);
-    const summaryText = efwGrams
-      ? `${tr('Peso Fetal Estimado', 'Estimated Fetal Weight', 'Peso Fetal Estimado')} (${formulaUsed}): ${Math.round(efwGrams)} g (${fmt(efwGrams / 1000, 2)} kg)${estGa ? ` · ~${estGa}` : ''}`
-      : '';
+    const gaBreakdownText = individualGas.map((g) => `${g.code}: ${g.label}`).join(' · ');
+    const summaryParts: string[] = [];
+    if (efwGrams) {
+      summaryParts.push(
+        `${tr('Peso Fetal Estimado', 'Estimated Fetal Weight', 'Peso Fetal Estimado')} (${formulaUsed}): ${Math.round(efwGrams)} g (${fmt(efwGrams / 1000, 2)} kg)`
+      );
+    }
+    if (compositeGaLabel) {
+      summaryParts.push(
+        `${tr('IG biométrica (Hadlock)', 'Biometric GA (Hadlock)', 'EG biométrica (Hadlock)')}: ${compositeGaLabel}${
+          individualGas.length > 1 ? ` (${gaBreakdownText})` : ''
+        } · ${tr('DPP', 'EDD', 'FPP')} ${compositeEddLabel}`
+      );
+    }
+    const summaryText = summaryParts.join(' · ');
 
     return (
       <div className="mt-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3">
         {renderUnitHeader(
           tr(
-            'Calculadora de Peso Fetal (Hadlock)',
-            'Fetal Weight Calculator (Hadlock)',
-            'Calculadora de Peso Fetal (Hadlock)'
+            'Calculadora de Peso Fetal & Idade Gestacional (Hadlock)',
+            'Fetal Weight & Gestational Age Calculator (Hadlock)',
+            'Calculadora de Peso Fetal y Edad Gestacional (Hadlock)'
           ),
           hasAny
         )}
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div>
-            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-              {tr('DBP', 'BPD', 'DBP')} ({unit})
+            <label className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+              <span>{tr('DBP', 'BPD', 'DBP')} ({unit})</span>
+              {gaBpd !== null && (
+                <span className="text-[10px] font-bold text-teal-700 dark:text-cyan-400">
+                  {formatGaWeeksDays(gaBpd, lang)}
+                </span>
+              )}
             </label>
             <input
               type="text"
@@ -816,8 +1110,13 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
             />
           </div>
           <div>
-            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-              {tr('CC', 'HC', 'CC')} ({unit})
+            <label className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+              <span>{tr('CC', 'HC', 'CC')} ({unit})</span>
+              {gaHc !== null && (
+                <span className="text-[10px] font-bold text-teal-700 dark:text-cyan-400">
+                  {formatGaWeeksDays(gaHc, lang)}
+                </span>
+              )}
             </label>
             <input
               type="text"
@@ -829,8 +1128,13 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
             />
           </div>
           <div>
-            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-              {tr('CA', 'AC', 'CA')} ({unit})
+            <label className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+              <span>{tr('CA', 'AC', 'CA')} ({unit})</span>
+              {gaAc !== null && (
+                <span className="text-[10px] font-bold text-teal-700 dark:text-cyan-400">
+                  {formatGaWeeksDays(gaAc, lang)}
+                </span>
+              )}
             </label>
             <input
               type="text"
@@ -842,8 +1146,13 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
             />
           </div>
           <div>
-            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-              {tr('CF', 'FL', 'LF')} ({unit})
+            <label className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+              <span>{tr('CF', 'FL', 'LF')} ({unit})</span>
+              {gaFl !== null && (
+                <span className="text-[10px] font-bold text-teal-700 dark:text-cyan-400">
+                  {formatGaWeeksDays(gaFl, lang)}
+                </span>
+              )}
             </label>
             <input
               type="text"
@@ -856,25 +1165,46 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
           </div>
         </div>
 
-        {efwGrams ? (
-          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                  {formulaUsed}
-                </span>
-                <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  {Math.round(efwGrams)} g{' '}
-                  <span className="text-xs font-semibold text-teal-700 dark:text-cyan-400">
-                    ({fmt(efwGrams / 1000, 2)} kg)
-                  </span>
-                  {estGa && (
-                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 ml-2">
-                      · {tr('IG aprox.', 'Est. GA', 'EG aprox.')} {estGa}
+        {efwGrams || compositeGaLabel ? (
+          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-1">
+                {efwGrams && (
+                  <div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                      {formulaUsed}
                     </span>
-                  )}
-                </p>
+                    <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {Math.round(efwGrams)} g{' '}
+                      <span className="text-xs font-semibold text-teal-700 dark:text-cyan-400">
+                        ({fmt(efwGrams / 1000, 2)} kg)
+                      </span>
+                    </p>
+                  </div>
+                )}
+
+                {compositeGaLabel && (
+                  <div className={efwGrams ? 'pt-1 border-t border-slate-100 dark:border-slate-800' : ''}>
+                    <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {individualGas.length > 1
+                        ? tr('IG média (Hadlock):', 'Composite GA (Hadlock):', 'EG media (Hadlock):')
+                        : tr('IG estimada (Hadlock):', 'Estimated GA (Hadlock):', 'EG estimada (Hadlock):')}{' '}
+                      <span className="text-teal-700 dark:text-cyan-400">{compositeGaLabel}</span>
+                      {compositeEddLabel && (
+                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400 ml-2">
+                          · {tr('DPP', 'EDD', 'FPP')} {compositeEddLabel}
+                        </span>
+                      )}
+                    </p>
+                    {individualGas.length > 1 && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {gaBreakdownText}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
+
               <button
                 type="button"
                 onClick={() => handleCopyText(summaryText)}
@@ -884,14 +1214,14 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
                 <span>{copied ? tr('Copiado', 'Copied', 'Copiado') : tr('Copiar', 'Copy', 'Copiar')}</span>
               </button>
             </div>
-            {renderRangeStatus(efwGrams, volMin, volMax, 'g')}
+            {efwGrams && renderRangeStatus(efwGrams, volMin, volMax, 'g')}
           </div>
         ) : (
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             {tr(
-              'Preencha os 4 parâmetros (Hadlock IV) ou pelo menos CA + CF + DBP/CC (Hadlock II/III).',
-              'Enter all 4 parameters (Hadlock IV) or at least AC + FL + BPD/HC (Hadlock II/III).',
-              'Complete los 4 parámetros (Hadlock IV) o al menos CA + LF + DBP/CC (Hadlock II/III).'
+              'Informe qualquer medida (DBP, CC, CA ou CF) para calcular a IG em semanas; preencha CA + CF + DBP/CC para o Peso Fetal (Hadlock).',
+              'Enter any measurement (BPD, HC, AC, or FL) to calculate GA in weeks; add AC + FL + BPD/HC for Fetal Weight (Hadlock).',
+              'Ingrese cualquier medida (DBP, CC, CA o LF) para calcular las semanas; complete CA + LF + DBP/CC para el Peso Fetal (Hadlock).'
             )}
           </p>
         )}
@@ -900,29 +1230,206 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
   }
 
   // =========================================================================
-  // 2. VOLUME / WEIGHT / SPLEEN / THYROID / PROSTATE / BLADDER CALCULATORS
+  // 1B. LIVER CALCULATOR (RIGHT LOBE MCL + LEFT LOBE CC & AP — ALL AGES)
   // =========================================================================
+  if (calculatorType === 'liver') {
+    const vRight = parseNum(len1);
+    const vLeftCc = parseNum(ap1);
+    const vLeftAp = parseNum(tr1);
+
+    const rightCm = vRight !== null ? toCm(vRight) : null;
+    const leftCcCm = vLeftCc !== null ? toCm(vLeftCc) : null;
+    const leftApCm = vLeftAp !== null ? toCm(vLeftAp) : null;
+
+    const rMin = primaryMin ?? 10.0;
+    const rMax = primaryMax ?? 15.5;
+    const lMin = secondaryMin ?? 5.0;
+    const lMax = secondaryMax ?? 10.0;
+    const isAdultLiver = !contextLabel;
+
+    const hasAnyLiver = Boolean(len1 || ap1 || tr1);
+    const summaryParts: string[] = [];
+    if (rightCm !== null) {
+      summaryParts.push(
+        `${tr('Lobo Direito (LHC)', 'Right Lobe (MCL)', 'Lóbulo Derecho (LMC)')}: ${fmt(rightCm)} cm (${
+          rightCm > rMax
+            ? tr('aumentado', 'enlarged', 'aumentado')
+            : rightCm < rMin
+              ? tr('reduzido', 'reduced', 'reducido')
+              : tr('normal', 'normal', 'normal')
+        })`
+      );
+    }
+    if (leftCcCm !== null) {
+      summaryParts.push(
+        `${tr('Lobo Esquerdo (CC)', 'Left Lobe (CC)', 'Lóbulo Izquierdo (CC)')}: ${fmt(leftCcCm)} cm (${
+          leftCcCm > lMax
+            ? tr('aumentado', 'enlarged', 'aumentado')
+            : leftCcCm < lMin
+              ? tr('reduzido', 'reduced', 'reducido')
+              : tr('normal', 'normal', 'normal')
+        })`
+      );
+    }
+    if (leftApCm !== null) {
+      summaryParts.push(
+        `${tr('Lobo Esquerdo (AP)', 'Left Lobe (AP)', 'Lóbulo Izquierdo (AP)')}: ${fmt(leftApCm)} cm`
+      );
+    }
+    const liverSummary = summaryParts.length > 0
+      ? `${organTitle}: ${summaryParts.join(' · ')}`
+      : '';
+
+    return (
+      <div className="mt-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3">
+        {renderUnitHeader(
+          tr(
+            'Avaliação Hepática — Lobo Direito & Esquerdo',
+            'Liver Assessment — Right & Left Lobes',
+            'Evaluación Hepática — Lóbulo Derecho e Izquierdo'
+          ),
+          hasAnyLiver
+        )}
+
+        <div className={`grid ${isAdultLiver ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'} gap-2 items-end`}>
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+              {tr('Lobo Direito (LHC)', 'Right Lobe (MCL)', 'Lóbulo Derecho (LMC)')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={len1}
+              onChange={(e) => setLen1(e.target.value)}
+              placeholder={unit === 'mm' ? String(Math.round(rMax * 10 - 15)) : fmt(Math.max(rMin, rMax - 1.5))}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+              {tr('Lobo Esquerdo (CC)', 'Left Lobe (CC)', 'Lóbulo Izquierdo (CC)')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={ap1}
+              onChange={(e) => setAp1(e.target.value)}
+              placeholder={unit === 'mm' ? String(Math.round(lMax * 10 - 10)) : fmt(Math.max(lMin, lMax - 1.0))}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+          {isAdultLiver && (
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                {tr('Lobo Esquerdo (AP)', 'Left Lobe (AP)', 'Lóbulo Izquierdo (AP)')} ({unit})
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={tr1}
+                onChange={(e) => setTr1(e.target.value)}
+                placeholder={unit === 'mm' ? '55' : '5,5'}
+                className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+              />
+            </div>
+          )}
+        </div>
+
+        {rightCm !== null || leftCcCm !== null || leftApCm !== null ? (
+          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-1.5 flex-1">
+                {rightCm !== null && (
+                  <div className="space-y-0.5">
+                    <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {tr('Lobo Direito (LHC):', 'Right Lobe (MCL):', 'Lóbulo Derecho (LMC):')}{' '}
+                      <span className="text-teal-700 dark:text-cyan-400">{fmt(rightCm)} cm</span>
+                    </p>
+                    {renderRangeStatus(rightCm, rMin, rMax, 'cm')}
+                  </div>
+                )}
+
+                {leftCcCm !== null && (
+                  <div className={`space-y-0.5 ${rightCm !== null ? 'pt-1.5 border-t border-slate-100 dark:border-slate-800' : ''}`}>
+                    <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {tr('Lobo Esquerdo (CC):', 'Left Lobe (CC):', 'Lóbulo Izquierdo (CC):')}{' '}
+                      <span className="text-teal-700 dark:text-cyan-400">{fmt(leftCcCm)} cm</span>
+                    </p>
+                    {renderRangeStatus(leftCcCm, lMin, lMax, 'cm')}
+                  </div>
+                )}
+
+                {leftApCm !== null && isAdultLiver && (
+                  <div className="space-y-0.5 pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                    <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {tr('Lobo Esquerdo (AP):', 'Left Lobe (AP):', 'Lóbulo Izquierdo (AP):')}{' '}
+                      <span className="text-teal-700 dark:text-cyan-400">{fmt(leftApCm)} cm</span>
+                    </p>
+                    {renderRangeStatus(leftApCm, 0, 7.0, 'cm')}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleCopyText(liverSummary)}
+                className="px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1 shrink-0"
+              >
+                {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? tr('Copiado', 'Copied', 'Copiado') : tr('Copiar', 'Copy', 'Copiar')}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr(
+              `Informe o Lobo Direito (ref. ${fmt(rMin)}–${fmt(rMax)} cm) e/ou o Lobo Esquerdo (ref. ${fmt(lMin)}–${fmt(lMax)} cm) para avaliação automática.`,
+              `Enter Right Lobe (ref. ${fmt(rMin)}–${fmt(rMax)} cm) and/or Left Lobe (ref. ${fmt(lMin)}–${fmt(lMax)} cm) for automatic assessment.`,
+              `Ingrese el Lóbulo Derecho (ref. ${fmt(rMin)}–${fmt(rMax)} cm) y/o Izquierdo (ref. ${fmt(lMin)}–${fmt(lMax)} cm) para evaluación automática.`
+            )}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 2. VOLUME / WEIGHT / KIDNEY / TESTICLE / UTERUS / SPLEEN / THYROID / PROSTATE / BLADDER
+  // =========================================================================
+  const isThyroid = calculatorType === 'thyroid';
+  const isBladder = calculatorType === 'bladder';
+  const isSpleen = calculatorType === 'spleen';
+  const isProstate = calculatorType === 'prostate';
+  const isKidney = calculatorType === 'kidney';
+  const isTesticle = calculatorType === 'testicle';
+  const isUterusAdult = calculatorType === 'uterus_adult';
+
+  const volumeFactor = isTesticle ? 0.71 : 0.523;
+  const hasBilateralSecondRow = isThyroid || isBladder || isKidney || isTesticle;
+
   const vL1 = parseNum(len1);
   const vA1 = parseNum(ap1);
   const vT1 = parseNum(tr1);
   const hasPrimary = Boolean(vL1 && vA1 && vT1);
-  const vol1 = hasPrimary ? toCm(vL1!) * toCm(vA1!) * toCm(vT1!) * 0.523 : null;
+  const vol1 = hasPrimary ? toCm(vL1!) * toCm(vA1!) * toCm(vT1!) * volumeFactor : null;
+  const ellipsoidVol1 = hasPrimary && isTesticle ? toCm(vL1!) * toCm(vA1!) * toCm(vT1!) * 0.523 : null;
 
   const vL2 = parseNum(len2);
   const vA2 = parseNum(ap2);
   const vT2 = parseNum(tr2);
   const hasSecondary = Boolean(vL2 && vA2 && vT2);
-  const vol2 = hasSecondary ? toCm(vL2!) * toCm(vA2!) * toCm(vT2!) * 0.523 : null;
+  const vol2 = hasSecondary ? toCm(vL2!) * toCm(vA2!) * toCm(vT2!) * volumeFactor : null;
+  const ellipsoidVol2 = hasSecondary && isTesticle ? toCm(vL2!) * toCm(vA2!) * toCm(vT2!) * 0.523 : null;
 
   const hasAny = Boolean(len1 || ap1 || tr1 || len2 || ap2 || tr2);
 
-  // Determine combined metrics depending on calculatorType
-  const isThyroid = calculatorType === 'thyroid';
-  const isBladder = calculatorType === 'bladder';
-  const isSpleen = calculatorType === 'spleen';
-  const isProstate = calculatorType === 'prostate';
-
   const totalThyroidVol = isThyroid && vol1 !== null ? vol1 + (vol2 ?? 0) : null;
+  const totalRenalVol = isKidney && vol1 !== null && vol2 !== null ? vol1 + vol2 : null;
+  const bilateralAsymmetryPct =
+    (isKidney || isTesticle) && vol1 !== null && vol2 !== null && Math.max(vol1, vol2) > 0
+      ? (Math.abs(vol1 - vol2) / Math.max(vol1, vol2)) * 100
+      : null;
+
   const splenicIndex =
     isSpleen && hasPrimary ? toCm(vL1!) * toCm(vA1!) * toCm(vT1!) : null;
   const postVoidPct =
@@ -930,10 +1437,19 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
       ? (vol2 / vol1) * 100
       : null;
 
+  const uterusProfile = isUterusAdult ? UTERUS_PARITY_PROFILES[uterusParity] : null;
+  const activeVolMin = uterusProfile ? uterusProfile.volMin : volMin;
+  const activeVolMax = uterusProfile ? uterusProfile.volMax : volMax;
+  const uterusLenCm = isUterusAdult && vL1 !== null ? toCm(vL1) : null;
+
   const primaryDisplayVol = isThyroid ? totalThyroidVol : vol1;
   const weightGrams =
     primaryDisplayVol !== null && density
       ? primaryDisplayVol * density
+      : null;
+  const weightGrams2 =
+    vol2 !== null && density
+      ? vol2 * density
       : null;
 
   const primaryAxisPlaceholder = (cmDefault: string, mmDefault: string) =>
@@ -946,6 +1462,28 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
         ? `${tr('Lobo D', 'R Lobe', 'Lób. D')} ${fmt(vol1!)} mL + ${tr('Lobo E', 'L Lobe', 'Lób. I')} ${fmt(vol2)} mL = `
         : ''
     }${fmt(totalThyroidVol)} mL (~${fmt(totalThyroidVol * (density ?? 1))} g)`;
+  } else if (isKidney && (vol1 !== null || vol2 !== null)) {
+    const parts: string[] = [];
+    if (vol1 !== null) parts.push(`${tr('Rim Direito', 'Right Kidney', 'Riñón Derecho')}: ${fmt(vol1)} ${volUnit}`);
+    if (vol2 !== null) parts.push(`${tr('Rim Esquerdo', 'Left Kidney', 'Riñón Izquierdo')}: ${fmt(vol2)} ${volUnit}`);
+    if (totalRenalVol !== null && bilateralAsymmetryPct !== null) {
+      parts.push(
+        `${tr('Total', 'Total', 'Total')}: ${fmt(totalRenalVol)} ${volUnit} · ${tr('Assimetria', 'Asymmetry', 'Asimetría')}: ${fmt(bilateralAsymmetryPct, 0)}%`
+      );
+    }
+    copySummary = `${organTitle}: ${parts.join(' · ')}`;
+  } else if (isTesticle && (vol1 !== null || vol2 !== null)) {
+    const parts: string[] = [];
+    if (vol1 !== null) parts.push(`${tr('Testículo D', 'Right Testis', 'Testículo D')}: ${fmt(vol1, vol1 < 2 ? 2 : 1)} mL (Lambert)`);
+    if (vol2 !== null) parts.push(`${tr('Testículo E', 'Left Testis', 'Testículo I')}: ${fmt(vol2, vol2 < 2 ? 2 : 1)} mL (Lambert)`);
+    if (bilateralAsymmetryPct !== null) {
+      parts.push(`${tr('Assimetria', 'Asymmetry', 'Asimetría')}: ${fmt(bilateralAsymmetryPct, 0)}%`);
+    }
+    copySummary = `${organTitle}: ${parts.join(' · ')}`;
+  } else if (isUterusAdult && vol1 !== null && uterusProfile) {
+    copySummary = `${tr('Útero', 'Uterus', 'Útero')} (${uterusProfile.label[lang]}): ${fmt(vol1)} cm³${
+      weightGrams !== null ? ` (~${fmt(weightGrams)} g)` : ''
+    }${uterusLenCm !== null ? ` · ${tr('Comp.', 'Len.', 'Long.')} ${fmt(uterusLenCm)} cm` : ''}`;
   } else if (isBladder && vol1 !== null) {
     copySummary = `${organTitle}: ${tr('Pré-miccional', 'Pre-void', 'Premiccional')} ${fmt(vol1)} mL${
       vol2 !== null
@@ -962,6 +1500,8 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
     }`;
   }
 
+  const hasResult = isKidney || isTesticle ? vol1 !== null || vol2 !== null : primaryDisplayVol !== null;
+
   return (
     <div className="mt-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3">
       {renderUnitHeader(
@@ -971,42 +1511,100 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
               'Thyroid Volume & Weight Calculator',
               'Calculadora de Volumen y Peso Tiroideo'
             )
-          : isBladder
+          : isKidney
             ? tr(
-                'Calculadora de Volume Vesical & Resíduo',
-                'Bladder Volume & PVR Calculator',
-                'Calculadora de Volumen Vesical y Residuo'
+                'Calculadora de Volume Renal Bilateral',
+                'Bilateral Renal Volume Calculator',
+                'Calculadora de Volumen Renal Bilateral'
               )
-            : isProstate
+            : isTesticle
               ? tr(
-                  'Calculadora de Volume & Peso Prostático',
-                  'Prostate Volume & Weight Calculator',
-                  'Calculadora de Volumen y Peso Prostático'
+                  'Calculadora de Volume Testicular (Lambert)',
+                  'Testicular Volume Calculator (Lambert)',
+                  'Calculadora de Volumen Testicular (Lambert)'
                 )
-              : isSpleen
+              : isUterusAdult
                 ? tr(
-                    'Calculadora de Índice Esplênico & Volume',
-                    'Splenic Index & Volume Calculator',
-                    'Calculadora de Índice Esplénico y Volumen'
+                    'Calculadora de Volume Uterino por Paridade',
+                    'Uterine Volume Calculator by Parity',
+                    'Calculadora de Volumen Uterino por Paridad'
                   )
-                : tr(
-                    'Calculadora de Volume Elipsoide & Peso',
-                    'Ellipsoid Volume & Weight Calculator',
-                    'Calculadora de Volumen Elipsoide y Peso'
-                  ),
+                : isBladder
+                  ? tr(
+                      'Calculadora de Volume Vesical & Resíduo',
+                      'Bladder Volume & PVR Calculator',
+                      'Calculadora de Volumen Vesical y Residuo'
+                    )
+                  : isProstate
+                    ? tr(
+                        'Calculadora de Volume & Peso Prostático',
+                        'Prostate Volume & Weight Calculator',
+                        'Calculadora de Volumen y Peso Prostático'
+                      )
+                    : isSpleen
+                      ? tr(
+                          'Calculadora de Índice Esplênico & Volume',
+                          'Splenic Index & Volume Calculator',
+                          'Calculadora de Índice Esplénico y Volumen'
+                        )
+                      : tr(
+                          'Calculadora de Volume Elipsoide & Peso',
+                          'Ellipsoid Volume & Weight Calculator',
+                          'Calculadora de Volumen Elipsoide y Peso'
+                        ),
         hasAny
+      )}
+
+      {/* Parity selector for adult uterus */}
+      {isUterusAdult && uterusProfile && (
+        <div className="space-y-1.5">
+          <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            {tr('Paridade / Status Hormonal', 'Parity / Hormonal Status', 'Paridad / Estado Hormonal')}
+          </span>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            {(Object.keys(UTERUS_PARITY_PROFILES) as UterusParityKey[]).map((key) => {
+              const p = UTERUS_PARITY_PROFILES[key];
+              const active = uterusParity === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setUterusParity(key)}
+                  className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors text-center ${
+                    active
+                      ? 'bg-teal-800 dark:bg-teal-700 text-white border-teal-800 dark:border-teal-600 shadow-xs'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {p.label[lang]}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr(
+              `Referência (${uterusProfile.label.pt}): Vol ${uterusProfile.volMin}–${uterusProfile.volMax} cm³ · Comp. ${fmt(uterusProfile.lenMin)}–${fmt(uterusProfile.lenMax)} cm`,
+              `Reference (${uterusProfile.label.en}): Vol ${uterusProfile.volMin}–${uterusProfile.volMax} cm³ · Len. ${fmt(uterusProfile.lenMin)}–${fmt(uterusProfile.lenMax)} cm`,
+              `Referencia (${uterusProfile.label.es}): Vol ${uterusProfile.volMin}–${uterusProfile.volMax} cm³ · Long. ${fmt(uterusProfile.lenMin)}–${fmt(uterusProfile.lenMax)} cm`
+            )}
+          </p>
+        </div>
       )}
 
       {/* Primary 3-axis row */}
       <div className="space-y-1.5">
-        {(isThyroid || isBladder) && (
+        {hasBilateralSecondRow && (
           <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block">
             {isThyroid
               ? tr('Lobo Direito (ou Único)', 'Right Lobe (or Single)', 'Lóbulo Derecho (o Único)')
-              : tr('Bexiga Pré-Miccional', 'Pre-Void Bladder', 'Vejiga Premiccional')}
+              : isKidney
+                ? tr('Rim Direito (ou Único)', 'Right Kidney (or Single)', 'Riñón Derecho (o Único)')
+                : isTesticle
+                  ? tr('Testículo Direito (ou Único)', 'Right Testicle (or Single)', 'Testículo Derecho (o Único)')
+                  : tr('Bexiga Pré-Miccional', 'Pre-Void Bladder', 'Vejiga Premiccional')}
           </span>
         )}
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-3 gap-2 items-end">
           <div>
             <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
               {isSpleen ? tr('Comp. (L)', 'Length (L)', 'Long. (L)') : tr('Comp.', 'Length', 'Long.')} ({unit})
@@ -1019,7 +1617,13 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
               placeholder={
                 isSpleen
                   ? primaryAxisPlaceholder('10,5', '105')
-                  : primaryAxisPlaceholder('4,5', '45')
+                  : isKidney
+                    ? primaryAxisPlaceholder(contextLabel ? '7,5' : '10,5', contextLabel ? '75' : '105')
+                    : isTesticle
+                      ? primaryAxisPlaceholder(contextLabel ? '2,0' : '4,2', contextLabel ? '20' : '42')
+                      : isUterusAdult
+                        ? primaryAxisPlaceholder('7,5', '75')
+                        : primaryAxisPlaceholder('4,5', '45')
               }
               className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
             />
@@ -1036,7 +1640,13 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
               placeholder={
                 isSpleen
                   ? primaryAxisPlaceholder('4,2', '42')
-                  : primaryAxisPlaceholder('1,8', '18')
+                  : isKidney
+                    ? primaryAxisPlaceholder(contextLabel ? '3,4' : '4,5', contextLabel ? '34' : '45')
+                    : isTesticle
+                      ? primaryAxisPlaceholder(contextLabel ? '1,2' : '2,6', contextLabel ? '12' : '26')
+                      : isUterusAdult
+                        ? primaryAxisPlaceholder('3,5', '35')
+                        : primaryAxisPlaceholder('1,8', '18')
               }
               className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
             />
@@ -1053,7 +1663,13 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
               placeholder={
                 isSpleen
                   ? primaryAxisPlaceholder('7,0', '70')
-                  : primaryAxisPlaceholder('1,6', '16')
+                  : isKidney
+                    ? primaryAxisPlaceholder(contextLabel ? '3,8' : '5,2', contextLabel ? '38' : '52')
+                    : isTesticle
+                      ? primaryAxisPlaceholder(contextLabel ? '1,3' : '2,8', contextLabel ? '13' : '28')
+                      : isUterusAdult
+                        ? primaryAxisPlaceholder('4,8', '48')
+                        : primaryAxisPlaceholder('1,6', '16')
               }
               className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
             />
@@ -1061,49 +1677,92 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
         </div>
       </div>
 
-      {/* Optional secondary 3-axis row for Thyroid Left Lobe or Bladder Post-Void */}
-      {(isThyroid || isBladder) && (
+      {/* Optional secondary 3-axis row for Thyroid Left Lobe, Kidney Left, Testicle Left, or Bladder Post-Void */}
+      {hasBilateralSecondRow && (
         <div className="space-y-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-800">
           <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block">
             {isThyroid
               ? tr('Lobo Esquerdo (opcional, para somar total)', 'Left Lobe (optional, for total volume)', 'Lóbulo Izquierdo (opcional, suma total)')
-              : tr('Pós-Miccional (opcional, para resíduo)', 'Post-Void (optional, for PVR)', 'Posmiccional (opcional, residuo)')}
+              : isKidney
+                ? tr('Rim Esquerdo (opcional, para comparar assimetria)', 'Left Kidney (optional, for asymmetry check)', 'Riñón Izquierdo (opcional, comparar asimetría)')
+                : isTesticle
+                  ? tr('Testículo Esquerdo (opcional, para comparar assimetria)', 'Left Testicle (optional, for asymmetry check)', 'Testículo Izquierdo (opcional, comparar asimetría)')
+                  : tr('Pós-Miccional (opcional, para resíduo)', 'Post-Void (optional, for PVR)', 'Posmiccional (opcional, residuo)')}
           </span>
-          <div className="grid grid-cols-3 gap-2">
-            <input
-              type="text"
-              inputMode="decimal"
-              value={len2}
-              onChange={(e) => setLen2(e.target.value)}
-              placeholder={`${tr('Comp.', 'Length', 'Long.')} (${unit})`}
-              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
-            />
-            <input
-              type="text"
-              inputMode="decimal"
-              value={ap2}
-              onChange={(e) => setAp2(e.target.value)}
-              placeholder={`AP (${unit})`}
-              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
-            />
-            <input
-              type="text"
-              inputMode="decimal"
-              value={tr2}
-              onChange={(e) => setTr2(e.target.value)}
-              placeholder={`${tr('Transv.', 'Width', 'Transv.')} (${unit})`}
-              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
-            />
+          <div className="grid grid-cols-3 gap-2 items-end">
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                {tr('Comp.', 'Length', 'Long.')} ({unit})
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={len2}
+                onChange={(e) => setLen2(e.target.value)}
+                placeholder={
+                  isKidney
+                    ? primaryAxisPlaceholder(contextLabel ? '7,5' : '10,5', contextLabel ? '75' : '105')
+                    : isTesticle
+                      ? primaryAxisPlaceholder(contextLabel ? '2,0' : '4,2', contextLabel ? '20' : '42')
+                      : isBladder
+                        ? primaryAxisPlaceholder('2,0', '20')
+                        : primaryAxisPlaceholder('4,5', '45')
+                }
+                className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                AP ({unit})
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={ap2}
+                onChange={(e) => setAp2(e.target.value)}
+                placeholder={
+                  isKidney
+                    ? primaryAxisPlaceholder(contextLabel ? '3,4' : '4,5', contextLabel ? '34' : '45')
+                    : isTesticle
+                      ? primaryAxisPlaceholder(contextLabel ? '1,2' : '2,6', contextLabel ? '12' : '26')
+                      : isBladder
+                        ? primaryAxisPlaceholder('1,5', '15')
+                        : primaryAxisPlaceholder('1,8', '18')
+                }
+                className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                {tr('Transv.', 'Width', 'Transv.')} ({unit})
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={tr2}
+                onChange={(e) => setTr2(e.target.value)}
+                placeholder={
+                  isKidney
+                    ? primaryAxisPlaceholder(contextLabel ? '3,8' : '5,2', contextLabel ? '38' : '52')
+                    : isTesticle
+                      ? primaryAxisPlaceholder(contextLabel ? '1,3' : '2,8', contextLabel ? '13' : '28')
+                      : isBladder
+                        ? primaryAxisPlaceholder('2,0', '20')
+                        : primaryAxisPlaceholder('1,6', '16')
+                }
+                className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+              />
+            </div>
           </div>
         </div>
       )}
 
       {/* Results block */}
-      {primaryDisplayVol !== null ? (
-        <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70 space-y-1.5">
+      {hasResult ? (
+        <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70 space-y-2">
           <div className="flex items-start justify-between gap-2">
-            <div className="space-y-0.5">
-              {isThyroid ? (
+            <div className="space-y-1 flex-1">
+              {isThyroid && primaryDisplayVol !== null ? (
                 <>
                   <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
                     {vol2 !== null
@@ -1123,6 +1782,119 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
                     </p>
                   )}
                 </>
+              ) : isKidney ? (
+                <div className="space-y-1.5">
+                  {vol1 !== null && (
+                    <div className="space-y-0.5">
+                      <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {tr('Rim Direito:', 'Right Kidney:', 'Riñón Derecho:')} {fmt(vol1)} {volUnit}
+                        {weightGrams !== null && (
+                          <span className="text-xs font-semibold text-teal-700 dark:text-cyan-400 ml-1">
+                            (~{fmt(weightGrams)} g)
+                          </span>
+                        )}
+                      </p>
+                      {renderRangeStatus(vol1, activeVolMin, activeVolMax, volUnit)}
+                    </div>
+                  )}
+                  {vol2 !== null && (
+                    <div className={`space-y-0.5 ${vol1 !== null ? 'pt-1.5 border-t border-slate-100 dark:border-slate-800' : ''}`}>
+                      <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {tr('Rim Esquerdo:', 'Left Kidney:', 'Riñón Izquierdo:')} {fmt(vol2)} {volUnit}
+                        {weightGrams2 !== null && (
+                          <span className="text-xs font-semibold text-teal-700 dark:text-cyan-400 ml-1">
+                            (~{fmt(weightGrams2)} g)
+                          </span>
+                        )}
+                      </p>
+                      {renderRangeStatus(vol2, activeVolMin, activeVolMax, volUnit)}
+                    </div>
+                  )}
+                  {totalRenalVol !== null && bilateralAsymmetryPct !== null && (
+                    <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]">
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">
+                        {tr('Volume Renal Total:', 'Total Renal Volume:', 'Volumen Renal Total:')}{' '}
+                        {fmt(totalRenalVol)} {volUnit}
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          bilateralAsymmetryPct > 20
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        {tr('Assimetria:', 'Asymmetry:', 'Asimetría:')} {fmt(bilateralAsymmetryPct, 0)}%
+                        {bilateralAsymmetryPct > 20
+                          ? tr(' (> 20% — atenção)', ' (> 20% — review)', ' (> 20% — revisar)')
+                          : tr(' (simétrico)', ' (symmetric)', ' (simétrico)')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              ) : isTesticle ? (
+                <div className="space-y-1.5">
+                  {vol1 !== null && (
+                    <div className="space-y-0.5">
+                      <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {tr('Testículo Direito:', 'Right Testicle:', 'Testículo Derecho:')}{' '}
+                        {fmt(vol1, vol1 < 2 ? 2 : 1)} mL{' '}
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          (Lambert · {tr('elipsoide', 'ellipsoid', 'elipsoide')}: {fmt(ellipsoidVol1!, ellipsoidVol1! < 2 ? 2 : 1)} mL)
+                        </span>
+                      </p>
+                      {renderRangeStatus(vol1, activeVolMin, activeVolMax, 'mL')}
+                    </div>
+                  )}
+                  {vol2 !== null && (
+                    <div className={`space-y-0.5 ${vol1 !== null ? 'pt-1.5 border-t border-slate-100 dark:border-slate-800' : ''}`}>
+                      <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {tr('Testículo Esquerdo:', 'Left Testicle:', 'Testículo Izquierdo:')}{' '}
+                        {fmt(vol2, vol2 < 2 ? 2 : 1)} mL{' '}
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          (Lambert · {tr('elipsoide', 'ellipsoid', 'elipsoide')}: {fmt(ellipsoidVol2!, ellipsoidVol2! < 2 ? 2 : 1)} mL)
+                        </span>
+                      </p>
+                      {renderRangeStatus(vol2, activeVolMin, activeVolMax, 'mL')}
+                    </div>
+                  )}
+                  {bilateralAsymmetryPct !== null && (
+                    <p
+                      className={`pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[11px] font-semibold ${
+                        bilateralAsymmetryPct > 20
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {tr('Assimetria testicular:', 'Testicular asymmetry:', 'Asimetría testicular:')}{' '}
+                      {fmt(bilateralAsymmetryPct, 0)}%
+                      {bilateralAsymmetryPct > 20
+                        ? tr(' (> 20% — correlacionar com varicocele / hipotrofia)', ' (> 20% — correlate with varicocele / hypotrophy)', ' (> 20% — correlacionar con varicocele / hipotrofia)')
+                        : tr(' (simetria preservada ≤ 20%)', ' (preserved symmetry ≤ 20%)', ' (simetría preservada ≤ 20%)')}
+                    </p>
+                  )}
+                </div>
+              ) : isUterusAdult && primaryDisplayVol !== null && uterusProfile ? (
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {tr('Volume Uterino:', 'Uterine Volume:', 'Volumen Uterino:')}{' '}
+                    {fmt(primaryDisplayVol)} cm³{' '}
+                    {weightGrams !== null && (
+                      <span className="text-xs font-semibold text-teal-700 dark:text-cyan-400">
+                        (~{fmt(weightGrams)} g)
+                      </span>
+                    )}
+                  </p>
+                  {renderRangeStatus(primaryDisplayVol, uterusProfile.volMin, uterusProfile.volMax, 'cm³')}
+                  {uterusLenCm !== null && (
+                    <div className="pt-1 border-t border-slate-100 dark:border-slate-800 space-y-0.5">
+                      <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        {tr('Comprimento uterino:', 'Uterine length:', 'Longitud uterina:')}{' '}
+                        {fmt(uterusLenCm)} cm
+                      </p>
+                      {renderRangeStatus(uterusLenCm, uterusProfile.lenMin, uterusProfile.lenMax, 'cm')}
+                    </div>
+                  )}
+                </div>
               ) : isBladder ? (
                 <>
                   <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -1136,7 +1908,7 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
                     </p>
                   )}
                 </>
-              ) : isSpleen && splenicIndex !== null ? (
+              ) : isSpleen && splenicIndex !== null && primaryDisplayVol !== null ? (
                 <>
                   <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
                     {tr('Índice Esplênico:', 'Splenic Index:', 'Índice Esplénico:')}{' '}
@@ -1157,7 +1929,7 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
                     )}
                   </p>
                 </>
-              ) : (
+              ) : primaryDisplayVol !== null ? (
                 <>
                   <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
                     {tr('Volume:', 'Volume:', 'Volumen:')} {fmt(primaryDisplayVol)} {volUnit}{' '}
@@ -1177,7 +1949,7 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
                     </p>
                   )}
                 </>
-              )}
+              ) : null}
             </div>
 
             <button
@@ -1190,13 +1962,15 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
             </button>
           </div>
 
-          {isSpleen && splenicIndex !== null
-            ? contextLabel
-              ? renderRangeStatus(splenicIndex, 0, 480, tr('(corte adulto)', '(adult cutoff)', '(corte adulto)'))
-              : renderRangeStatus(splenicIndex, 120, 480, '')
-            : isBladder && vol2 !== null
-              ? renderRangeStatus(vol2, 0, 50, 'mL')
-              : renderRangeStatus(primaryDisplayVol, volMin, volMax, volUnit)}
+          {!isKidney && !isTesticle && !isUterusAdult && primaryDisplayVol !== null && (
+            isSpleen && splenicIndex !== null
+              ? contextLabel
+                ? renderRangeStatus(splenicIndex, 0, 480, tr('(corte adulto)', '(adult cutoff)', '(corte adulto)'))
+                : renderRangeStatus(splenicIndex, 120, 480, '')
+              : isBladder && vol2 !== null
+                ? renderRangeStatus(vol2, 0, 50, 'mL')
+                : renderRangeStatus(primaryDisplayVol, activeVolMin, activeVolMax, volUnit)
+          )}
         </div>
       ) : (
         <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -1206,11 +1980,23 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
                 `Enter all 3 axes in ${unit} to calculate Splenic Index (L × AP × W · normal adult: 120–480) and volume (${volUnit}).`,
                 `Ingrese los 3 ejes en ${unit} para calcular el Índice Esplénico (L × AP × T · normal adulto: 120–480) y volumen (${volUnit}).`
               )
-            : tr(
-                `Informe os 3 eixos em ${unit} para calcular volume (${volUnit})${density ? ' e peso estimado (g)' : ''}.`,
-                `Enter all 3 axes in ${unit} to calculate volume (${volUnit})${density ? ' & estimated weight (g)' : ''}.`,
-                `Ingrese los 3 ejes en ${unit} para calcular volumen (${volUnit})${density ? ' y peso estimado (g)' : ''}.`
-              )}
+            : isTesticle
+              ? tr(
+                  `Informe os 3 eixos em ${unit} (fórmula de Lambert: C × AP × T × 0,71). Preencha ambos os lados para calcular a assimetria (%).`,
+                  `Enter 3 axes in ${unit} (Lambert formula: L × AP × W × 0.71). Fill both sides to compute asymmetry (%).`,
+                  `Ingrese los 3 ejes en ${unit} (fórmula de Lambert: L × AP × T × 0,71). Complete ambos lados para calcular la asimetría (%).`
+                )
+              : isKidney
+                ? tr(
+                    `Informe os 3 eixos renais em ${unit} (C × AP × T × 0,523). Preencha ambos os rins para comparar volume total e assimetria.`,
+                    `Enter 3 renal axes in ${unit} (L × AP × W × 0.523). Fill both kidneys to compare total volume and asymmetry.`,
+                    `Ingrese los 3 ejes renales en ${unit} (L × AP × T × 0,523). Complete ambos riñones para comparar volumen total y asimetría.`
+                  )
+                : tr(
+                    `Informe os 3 eixos em ${unit} para calcular volume (${volUnit})${density ? ' e peso estimado (g)' : ''}.`,
+                    `Enter all 3 axes in ${unit} to calculate volume (${volUnit})${density ? ' & estimated weight (g)' : ''}.`,
+                    `Ingrese los 3 ejes en ${unit} para calcular volumen (${volUnit})${density ? ' y peso estimado (g)' : ''}.`
+                  )}
         </p>
       )}
     </div>

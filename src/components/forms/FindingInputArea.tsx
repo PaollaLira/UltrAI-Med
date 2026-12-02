@@ -3,7 +3,7 @@ import { UltrasoundSpecialty, TransducerType } from '../../types/ultrasound';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { AppLanguage } from '../../i18n/translations';
 import { cameraService } from '../../services/cameraService';
-import { Camera, FileText, CheckCircle, Wand2, User, MessageSquare, Upload } from 'lucide-react';
+import { Camera, FileText, CheckCircle, Wand2, User, MessageSquare, Upload, Loader2, Sparkles, X } from 'lucide-react';
 import { BrandLoader } from '../common/BrandLoader';
 
 interface FindingInputAreaProps {
@@ -31,6 +31,9 @@ interface FindingInputAreaProps {
   onUploadImage: (imageDataUrl: string) => void;
   onAnalyze: () => void;
   isAnalyzing: boolean;
+  isExtractingImageFields?: boolean;
+  extractedFieldsNotice?: string | null;
+  onDismissExtractedNotice?: () => void;
   hasExistingReport?: boolean;
   viewerMeasurementsCount?: number;
   onOpenChat?: () => void;
@@ -363,6 +366,9 @@ export const FindingInputArea: React.FC<FindingInputAreaProps> = ({
   onUploadImage,
   onAnalyze,
   isAnalyzing,
+  isExtractingImageFields = false,
+  extractedFieldsNotice = null,
+  onDismissExtractedNotice,
   hasExistingReport = false,
   viewerMeasurementsCount = 0,
   onOpenChat,
@@ -677,6 +683,38 @@ export const FindingInputArea: React.FC<FindingInputAreaProps> = ({
             </div>
           </div>
         ))}
+
+      {isExtractingImageFields && (
+        <div className="mb-4 px-3.5 py-2 rounded-xl border border-cyan-200/80 dark:border-cyan-800/60 bg-cyan-50/70 dark:bg-cyan-950/30 flex items-center gap-2 text-xs text-teal-900 dark:text-cyan-200">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700 dark:text-cyan-400 shrink-0" />
+          <span className="font-medium">
+            {lang === 'en'
+              ? 'Reading monitor data from photo...'
+              : lang === 'es'
+                ? 'Leyendo datos del monitor desde la foto...'
+                : 'Lendo dados do monitor pela foto...'}
+          </span>
+        </div>
+      )}
+
+      {!isExtractingImageFields && extractedFieldsNotice && (
+        <div className="mb-4 px-3.5 py-2 rounded-xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/80 dark:bg-emerald-950/30 flex items-start justify-between gap-2 text-xs text-emerald-900 dark:text-emerald-200">
+          <div className="flex items-start gap-2 min-w-0">
+            <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <span className="leading-snug">{extractedFieldsNotice}</span>
+          </div>
+          {onDismissExtractedNotice && (
+            <button
+              type="button"
+              onClick={onDismissExtractedNotice}
+              aria-label={lang === 'en' ? 'Dismiss' : lang === 'es' ? 'Cerrar' : 'Fechar'}
+              className="p-0.5 rounded text-emerald-700/70 hover:text-emerald-900 dark:text-emerald-300/70 dark:hover:text-emerald-100 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {hasCapturedImage && imageViewer && <div className="mb-4">{imageViewer}</div>}
 

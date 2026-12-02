@@ -280,9 +280,9 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
     }
   };
 
-  const normalizeLicenseId = (raw: string) => raw.slice(0, 40);
+  const normalizeLicenseId = (raw: string) => raw.toUpperCase().slice(0, 40);
 
-  const formatLicenseId = (raw: string) => raw.trim().slice(0, 40);
+  const formatLicenseId = (raw: string) => raw.trim().toUpperCase().slice(0, 40);
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

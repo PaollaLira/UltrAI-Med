@@ -1,8 +1,22 @@
 import { Patient } from '../types/patient';
-import { UltrasoundExam } from '../types/ultrasound';
+import {
+  UltrasoundExam,
+  UltrasoundSpecialty,
+  TransducerType,
+} from '../types/ultrasound';
 import { StandardizedRadiologyReport } from '../types/report';
 import { AppLanguage } from '../i18n/translations';
 import { authService } from './authService';
+
+interface ExtractedMonitorFields {
+  patientName?: string;
+  patientBirthDate?: string;
+  patientAge?: number;
+  patientGender?: 'M' | 'F';
+  specialty?: UltrasoundSpecialty;
+  transducer?: TransducerType;
+  measurements?: Array<{ label?: string; value: string }>;
+}
 
 class AiRadiologyEngine {
   /**
@@ -131,6 +145,60 @@ class AiRadiologyEngine {
     };
 
     return report;
+  }
+
+  /**
+   * Lê dados visíveis no monitor de ultrassonografia (nome, DN/idade, sexo,
+   * especialidade, transdutor e medidas) para pré-preencher a aba de laudos.
+   */
+  public static async extractImageFields(
+    imageDataUrl: string,
+    language: AppLanguage = 'pt'
+  ): Promise<ExtractedMonitorFields | null> {
+    const token = await authService.getIdToken();
+    if (!token) return null;
+
+    const sessionId = authService.getCurrentActiveSessionId();
+    const requestHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+    if (sessionId) {
+      requestHeaders['X-Session-Id'] = sessionId;
+    }
+
+    try {
+      const response = await fetch('/api/extract-image-fields', {
+        method: 'POST',
+        headers: requestHeaders,
+        signal: AbortSignal.timeout(18_000),
+        body: JSON.stringify({
+          imageDataUrl,
+          language,
+        }),
+      });
+
+      const rawBody = await response.text();
+      let data: { fields?: ExtractedMonitorFields; code?: string } = {};
+      try {
+        data = rawBody ? JSON.parse(rawBody) : {};
+      } catch {
+        data = {};
+      }
+
+      if (response.status === 401 && data.code === 'SESSION_REPLACED') {
+        void authService.handleRemoteSessionReplaced(language);
+        return null;
+      }
+
+      if (!response.ok || !data.fields) {
+        return null;
+      }
+
+      return data.fields;
+    } catch {
+      return null;
+    }
   }
 }
 
