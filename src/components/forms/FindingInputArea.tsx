@@ -52,6 +52,7 @@ const DEFAULT_TRANSDUCER_BY_SPECIALTY: Record<UltrasoundSpecialty, TransducerTyp
   OBSTETRIC_INITIAL: 'ENDOCAVITARY',
   OBSTETRIC_SECOND_TRIMESTER: 'CONVEX',
   OBSTETRIC_THIRD_TRIMESTER: 'CONVEX',
+  CERVICOMETRY: 'ENDOCAVITARY',
   VASCULAR_DOPPLER: 'LINEAR',
   SOFT_TISSUES: 'LINEAR',
   MSK_SHOULDER: 'LINEAR',
@@ -115,6 +116,10 @@ const QUICK_PHRASES: Record<AppLanguage, Partial<Record<UltrasoundSpecialty, str
     OBSTETRIC_THIRD_TRIMESTER: [
       'Feto único vivo em apresentação cefálica, biometria compatível com 34 semanas, peso fetal estimado de 2.350 g, placenta fúndico-posterior grau II, maior bolsão vertical de 4,8 cm e Dopplerfluxometria umbilical/ACM normal.',
       'Restrição de crescimento fetal tardia (peso fetal estimado abaixo do percentil 10 para 36 semanas), com aumento da resistência da artéria umbilical e relação cérebro-placentária reduzida.',
+    ],
+    CERVICOMETRY: [
+      'Colo uterino avaliado por via transvaginal com bexiga vazia, medindo 36 mm de comprimento linear entre o orifício interno e o externo, sem afunilamento, canal endocervical fechado e ausência de sludge.',
+      'Colo uterino curto medindo 19 mm por via transvaginal, associado a afunilamento em "Y" do orifício interno e discreto material ecogênico em suspensão (sludge).',
     ],
     VASCULAR_DOPPLER: [
       'Veia femoral comum e veia poplítea esquerdas incompressíveis à manobra do transdutor, com conteúdo ecogênico intraluminal e ausência de fluxo ao Doppler colorido e espectral (Trombose Venosa Profunda Aguda).',
@@ -218,6 +223,10 @@ const QUICK_PHRASES: Record<AppLanguage, Partial<Record<UltrasoundSpecialty, str
       'Single live fetus in cephalic presentation, biometry consistent with 34 weeks, EFW 2,350 g, posterior grade II placenta, SDP 4.8 cm, normal umbilical/MCA Doppler.',
       'Late fetal growth restriction (EFW < 10th percentile at 36 weeks) with elevated umbilical artery PI and reduced cerebroplacental ratio.',
     ],
+    CERVICOMETRY: [
+      'Transvaginal cervical length measured with an empty bladder is 36 mm from internal to external os, closed endocervical canal, no funneling, and no amniotic fluid sludge.',
+      'Short cervix measuring 19 mm transvaginally, with Y-shaped internal os funneling and mild amniotic fluid sludge near the internal os.',
+    ],
     VASCULAR_DOPPLER: [
       'Non-compressible left common femoral and popliteal veins with intraluminal echogenic thrombus and absent color/spectral Doppler flow (Acute Deep Vein Thrombosis).',
       'Bilateral carotid bulbs and bifurcations without hemodynamically significant stenotic plaque. Normal peak systolic velocities bilaterally.',
@@ -285,6 +294,10 @@ const QUICK_PHRASES: Record<AppLanguage, Partial<Record<UltrasoundSpecialty, str
       'Feto único vivo en presentación cefálica, biometría acorde a 34 semanas, PFE de 2.350 g, placenta posterior grado II, bolsillo máximo vertical de 4,8 cm y Doppler normal.',
       'Restricción del crecimiento fetal tardío (PFE < p10 para 36 semanas) con aumento de resistencia en arteria umbilical.',
     ],
+    CERVICOMETRY: [
+      'Longitud cervical por vía transvaginal con vejiga vacía de 36 mm entre orificio interno y externo, canal endocervical cerrado, sin embudización y sin sludge.',
+      'Cérvix corto de 19 mm por vía transvaginal, con embudización en "Y" del orificio interno y discreto sludge cercano al orificio interno.',
+    ],
     VASCULAR_DOPPLER: [
       'Venas femoral común y poplítea izquierdas no compresibles, con material ecogénico intraluminal y ausencia de flujo Doppler (Trombosis Venosa Profunda Aguda).',
       'Bifurcaciones carotídeas sin placas estenosantes hemodinámicamente significativas. Velocidades sistólicas normales bilateralmente.',
@@ -325,6 +338,7 @@ const OBSTETRIC_SPECIALTIES: UltrasoundSpecialty[] = [
   'OBSTETRIC_INITIAL',
   'OBSTETRIC_SECOND_TRIMESTER',
   'OBSTETRIC_THIRD_TRIMESTER',
+  'CERVICOMETRY',
 ];
 
 const MSK_SPECIALTIES: UltrasoundSpecialty[] = [

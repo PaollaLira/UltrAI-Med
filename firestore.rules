@@ -36,6 +36,40 @@ service cloud.firestore {
         && request.auth.uid == userId;
     }
 
+    function isValidEventId(eventId) {
+      return eventId is string
+        && eventId.size() >= 16
+        && eventId.size() <= 64
+        && eventId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInstallEvent(data) {
+      return data.keys().hasAll([
+          'eventId',
+          'uid',
+          'eventType',
+          'buttonLocation',
+          'platform',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'eventId',
+          'uid',
+          'eventType',
+          'buttonLocation',
+          'platform',
+          'createdAt'
+        ])
+        && isValidEventId(data.eventId)
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.eventType in ['button_click', 'app_installed']
+        && data.buttonLocation in ['login_screen', 'top_bar', 'browser_event']
+        && data.platform in ['android', 'ios', 'desktop', 'other']
+        && data.createdAt is timestamp;
+    }
+
     // Standalone validation blueprint used on both create and update
     function isValidUserProfile(data) {
       return data.keys().hasAll([
@@ -153,6 +187,17 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['activeSessionId', 'sessionUpdatedAt', 'updatedAt'])
           )
         );
+    }
+
+    // Install Events: Write-only install button click & PWA installation log (viewable directly in Firebase Console)
+    match /install_events/{eventId} {
+      allow get, list, update, delete: if false;
+      allow create: if isValidEventId(eventId)
+        && isSignedIn()
+        && request.auth.token.email_verified == true
+        && isValidInstallEvent(incoming())
+        && incoming().eventId == eventId
+        && incoming().createdAt == request.time;
     }
   }
 }

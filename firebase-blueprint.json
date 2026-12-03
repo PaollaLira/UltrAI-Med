@@ -89,6 +89,55 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "InstallEvent": {
+      "title": "InstallEvent",
+      "description": "Immutable install button click or confirmed PWA installation event written for viewing directly in the Firebase Console.",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "description": "Unique event identifier matching the document ID.",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Verified Firebase Authentication UID that recorded the event.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["button_click", "app_installed"],
+          "description": "Whether the user clicked the Install App button or completed PWA installation."
+        },
+        "buttonLocation": {
+          "type": "string",
+          "enum": ["login_screen", "top_bar", "browser_event"],
+          "description": "Where the install action originated."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["android", "ios", "desktop", "other"],
+          "description": "Detected operating system family."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the event was stored in Firestore."
+        }
+      },
+      "required": [
+        "eventId",
+        "uid",
+        "eventType",
+        "buttonLocation",
+        "platform",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -97,6 +146,12 @@
         "$ref": "#/entities/UserProfile"
       },
       "description": "Private physician or student profile and trial/subscription metadata. Strictly owner-only read/create/update; no listing or deletion."
+    },
+    "/install_events/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/InstallEvent"
+      },
+      "description": "Write-only install button click and confirmed PWA installation log viewable directly in the Firebase Console."
     }
   }
 }

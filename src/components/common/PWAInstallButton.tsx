@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { trackInstallEvent } from '../../services/installTrackingService';
 
 interface PWAInstallButtonProps {
   variant?: 'compact' | 'prominent';
@@ -34,6 +35,10 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   }
 
   const handleInstallClick = () => {
+    void trackInstallEvent(
+      'button_click',
+      variant === 'prominent' ? 'login_screen' : 'top_bar'
+    );
     if (isInstallable) {
       void install();
       return;

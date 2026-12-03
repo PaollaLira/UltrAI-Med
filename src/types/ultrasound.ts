@@ -10,6 +10,7 @@ export type UltrasoundSpecialty =
   | 'OBSTETRIC_INITIAL'           // Obstétrico Inicial (1º Trimestre)
   | 'OBSTETRIC_SECOND_TRIMESTER'  // Obstétrico Segundo Trimestre
   | 'OBSTETRIC_THIRD_TRIMESTER'   // Obstétrico Terceiro Trimestre
+  | 'CERVICOMETRY'                // Cervicometria (Medida do Colo Uterino)
   | 'VASCULAR_DOPPLER'            // Doppler Vascular
   | 'SOFT_TISSUES'                // Partes Moles
   | 'MSK_WRIST'                   // Músculo-Esquelético - Punho

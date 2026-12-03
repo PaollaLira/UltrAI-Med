@@ -19,6 +19,10 @@ import { RadiologyChatbot } from './components/chat/RadiologyChatbot';
 import { MeasurementsReferenceView } from './components/measurements/MeasurementsReferenceView';
 import { AuthAndPaywallScreen, AuthViewMode } from './components/auth/AuthAndPaywallScreen';
 import { authService } from './services/authService';
+import {
+  flushPendingInstallEvents,
+  trackInstallEvent,
+} from './services/installTrackingService';
 import { AuthSession, ExpiredAccountPreview } from './types/auth';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { BrandLoader } from './components/common/BrandLoader';
@@ -143,6 +147,7 @@ export default function App() {
   const [patientAge, setPatientAge] = useState<string>('');
   const [patientGender, setPatientGender] = useState<'M' | 'F' | 'Outro'>('F');
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
+  const [originalCapturedImage, setOriginalCapturedImage] = useState<string | null>(null);
   const [viewerMeasurements, setViewerMeasurements] = useState<ExamMeasurement[]>([]);
   const [activeCaliperValue, setActiveCaliperValue] = useState<string | null>(null);
   const [specialty, setSpecialty] = useState<UltrasoundSpecialty | ''>('');
@@ -158,6 +163,23 @@ export default function App() {
   const extractRequestIdRef = useRef<number>(0);
   const formTopRef = useRef<HTMLDivElement>(null);
   const reportSectionRef = useRef<HTMLDivElement>(null);
+
+  // Registra evento de instalação confirmada do PWA (enviado ao Firestore em install_events)
+  useEffect(() => {
+    const handleAppInstalled = () => {
+      void trackInstallEvent('app_installed', 'browser_event');
+    };
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  // Envia cliques no botão Instalar registrados antes do login assim que a conta for autenticada
+  useEffect(() => {
+    if (!session) return;
+    void flushPendingInstallEvents();
+  }, [session]);
 
   // Carregamento inicial do Storage local e assinatura em tempo real do Firebase Auth
   useEffect(() => {
@@ -365,6 +387,7 @@ export default function App() {
     setTransducer(rawExam.transducer);
     setFindingText(rawExam.manualFindingText || '');
     setCapturedImage(rawExam.capturedImageUrl || null);
+    setOriginalCapturedImage(rawExam.capturedImageUrl || null);
     setViewerMeasurements(rawExam.viewerMeasurements || []);
     setActiveCaliperValue(null);
     setInputMode(rawExam.capturedImageUrl ? 'CAMERA_IMAGE' : 'TEXT_FINDING');
@@ -608,6 +631,7 @@ export default function App() {
 
   const applyImageToActiveExam = (imageDataUrl: string) => {
     setCapturedImage(imageDataUrl);
+    setOriginalCapturedImage(imageDataUrl);
     setActiveCaliperValue(null);
     setInputMode('CAMERA_IMAGE');
     setAnalysisError(null);
@@ -631,8 +655,16 @@ export default function App() {
     if (!capturedImage || isRotatingImage) return;
     setIsRotatingImage(true);
     try {
-      const rotated = await cameraService.rotateImageDataUrl(capturedImage, 90);
+      const shouldRotateOriginalSeparately =
+        Boolean(originalCapturedImage) && originalCapturedImage !== capturedImage;
+      const [rotated, rotatedOriginal] = await Promise.all([
+        cameraService.rotateImageDataUrl(capturedImage, 90),
+        shouldRotateOriginalSeparately && originalCapturedImage
+          ? cameraService.rotateImageDataUrl(originalCapturedImage, 90)
+          : Promise.resolve(null),
+      ]);
       setCapturedImage(rotated);
+      setOriginalCapturedImage(rotatedOriginal || rotated);
       setActiveCaliperValue(null);
       const targetExamId = activeExamId || exams[0]?.id || null;
       if (targetExamId) {
@@ -816,6 +848,7 @@ export default function App() {
     setSpecialty('');
     setTransducer('');
     setCapturedImage(null);
+    setOriginalCapturedImage(null);
     setViewerMeasurements([]);
     setActiveCaliperValue(null);
     setFindingText('');
@@ -1125,6 +1158,7 @@ export default function App() {
                   capturedImage ? (
                     <UltrasoundViewer
                       imageUrl={capturedImage}
+                      originalImageUrl={originalCapturedImage}
                       examTitle={`USG ${specialty ? t.specialties[specialty] : lang === 'pt' ? 'Geral' : 'General'} — ${activePatient.name || (lang === 'en' ? 'Patient' : 'Paciente')}`}
                       measurements={viewerMeasurements}
                       onMeasurementsChange={handleViewerMeasurementsChange}

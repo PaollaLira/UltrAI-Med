@@ -20,6 +20,7 @@ import {
 
 interface UltrasoundViewerProps {
   imageUrl: string;
+  originalImageUrl?: string | null;
   examTitle?: string;
   measurements?: ExamMeasurement[];
   onMeasurementsChange?: (measurements: ExamMeasurement[]) => void;
@@ -43,6 +44,7 @@ const MIN_CROP_SIZE = 0.12;
 
 export const UltrasoundViewer: React.FC<UltrasoundViewerProps> = ({
   imageUrl,
+  originalImageUrl,
   examTitle,
   measurements = [],
   onMeasurementsChange,
@@ -51,7 +53,7 @@ export const UltrasoundViewer: React.FC<UltrasoundViewerProps> = ({
   onCropImage,
   isRotating = false,
 }) => {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
   const [brightness, setBrightness] = useState<number>(100);
   const [contrast, setContrast] = useState<number>(100);
   const [isInverted, setIsInverted] = useState<boolean>(false);
@@ -61,6 +63,7 @@ export const UltrasoundViewer: React.FC<UltrasoundViewerProps> = ({
   const [isCropping, setIsCropping] = useState<boolean>(false);
   const [isApplyingCrop, setIsApplyingCrop] = useState<boolean>(false);
   const [cropRect, setCropRect] = useState<NormalizedRect>(DEFAULT_CROP_RECT);
+  const [lastCropRect, setLastCropRect] = useState<NormalizedRect>(DEFAULT_CROP_RECT);
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
     width: 0,
@@ -91,12 +94,20 @@ export const UltrasoundViewer: React.FC<UltrasoundViewerProps> = ({
     setIsCaliperActive(false);
   };
 
+  const cropSourceUrl = originalImageUrl || imageUrl;
+  const displayedImageUrl = isCropping ? cropSourceUrl : imageUrl;
+  const isAlreadyCropped = Boolean(originalImageUrl && originalImageUrl !== imageUrl);
+
   useEffect(() => {
     setCaliperStart(null);
     setCaliperEnd(null);
     setIsCropping(false);
-    setCropRect(DEFAULT_CROP_RECT);
   }, [imageUrl]);
+
+  useEffect(() => {
+    setLastCropRect(DEFAULT_CROP_RECT);
+    setCropRect(DEFAULT_CROP_RECT);
+  }, [originalImageUrl]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -147,7 +158,7 @@ export const UltrasoundViewer: React.FC<UltrasoundViewerProps> = ({
     setIsCaliperActive(false);
     setCaliperStart(null);
     setCaliperEnd(null);
-    setCropRect(DEFAULT_CROP_RECT);
+    setCropRect(isAlreadyCropped ? lastCropRect : DEFAULT_CROP_RECT);
     setIsCropping(true);
   };
 
@@ -224,12 +235,21 @@ export const UltrasoundViewer: React.FC<UltrasoundViewerProps> = ({
     if (!onCropImage || isApplyingCrop) return;
     setIsApplyingCrop(true);
     try {
-      const croppedDataUrl = await cameraService.cropImageDataUrl(imageUrl, cropRect);
+      const croppedDataUrl = await cameraService.cropImageDataUrl(cropSourceUrl, cropRect);
+      setLastCropRect(cropRect);
       onCropImage(croppedDataUrl);
       setIsCropping(false);
     } finally {
       setIsApplyingCrop(false);
     }
+  };
+
+  const handleRestoreOriginalImage = () => {
+    if (!onCropImage || !originalImageUrl || isApplyingCrop) return;
+    setLastCropRect(DEFAULT_CROP_RECT);
+    setCropRect(DEFAULT_CROP_RECT);
+    onCropImage(originalImageUrl);
+    setIsCropping(false);
   };
 
   const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -431,7 +451,7 @@ export const UltrasoundViewer: React.FC<UltrasoundViewerProps> = ({
         }`}
       >
         <img
-          src={imageUrl}
+          src={displayedImageUrl}
           alt={t.viewer.defaultTitle}
           onLoad={(e) => {
             const target = e.currentTarget;
@@ -677,14 +697,20 @@ export const UltrasoundViewer: React.FC<UltrasoundViewerProps> = ({
             <span className="text-[11px] font-medium">{t.viewer.cropHint}</span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsCropping(false)}
-              disabled={isApplyingCrop}
-              className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium transition-colors"
-            >
-              {t.viewer.cancelCrop}
-            </button>
+            {isAlreadyCropped && (
+              <button
+                type="button"
+                onClick={handleRestoreOriginalImage}
+                disabled={isApplyingCrop}
+                className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 text-[11px] font-medium transition-colors"
+              >
+                {lang === 'en'
+                  ? 'Full image'
+                  : lang === 'es'
+                    ? 'Imagen completa'
+                    : 'Imagem inteira'}
+              </button>
+            )}
             <button
               type="button"
               onClick={handleConfirmCrop}

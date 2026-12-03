@@ -29,6 +29,7 @@ export const TRANSLATIONS = {
       OBSTETRIC_INITIAL: 'Obstétrico 1° Trimestre',
       OBSTETRIC_SECOND_TRIMESTER: 'Obstétrico 2° Trimestre',
       OBSTETRIC_THIRD_TRIMESTER: 'Obstétrico 3° Trimestre',
+      CERVICOMETRY: 'Cervicometria (Colo Uterino)',
       VASCULAR_DOPPLER: 'Doppler Vascular',
       SOFT_TISSUES: 'Partes Moles',
       MSK_SHOULDER: 'Músculo-Esquelético — Ombro',
@@ -129,7 +130,6 @@ export const TRANSLATIONS = {
       cropTooltip: 'Recortar e enquadrar a foto para o laudo',
       cropHint: 'Arraste as bordas ou o quadro para enquadrar a imagem do laudo',
       applyCrop: 'Aplicar corte',
-      cancelCrop: 'Cancelar',
     },
     report: {
       headerTitle: 'Laudo Estruturado UltrAI Med',
@@ -288,6 +288,7 @@ export const TRANSLATIONS = {
       OBSTETRIC_INITIAL: 'Obstetric 1st Trimester',
       OBSTETRIC_SECOND_TRIMESTER: 'Obstetric 2nd Trimester',
       OBSTETRIC_THIRD_TRIMESTER: 'Obstetric 3rd Trimester',
+      CERVICOMETRY: 'Cervicometry (Cervical Length)',
       VASCULAR_DOPPLER: 'Vascular Doppler',
       SOFT_TISSUES: 'Soft Tissues',
       MSK_SHOULDER: 'Musculoskeletal — Shoulder',
@@ -388,7 +389,6 @@ export const TRANSLATIONS = {
       cropTooltip: 'Crop and frame photo for the report',
       cropHint: 'Drag corners or the box to frame the image for the report',
       applyCrop: 'Apply crop',
-      cancelCrop: 'Cancel',
     },
     report: {
       headerTitle: 'UltrAI Med Structured Report',
@@ -547,6 +547,7 @@ export const TRANSLATIONS = {
       OBSTETRIC_INITIAL: 'Obstétrico 1° Trimestre',
       OBSTETRIC_SECOND_TRIMESTER: 'Obstétrico 2° Trimestre',
       OBSTETRIC_THIRD_TRIMESTER: 'Obstétrico 3° Trimestre',
+      CERVICOMETRY: 'Cervicometría (Longitud Cervical)',
       VASCULAR_DOPPLER: 'Doppler Vascular',
       SOFT_TISSUES: 'Partes Blandas',
       MSK_SHOULDER: 'Musculoesquelético — Hombro',
@@ -647,7 +648,6 @@ export const TRANSLATIONS = {
       cropTooltip: 'Recortar y encuadrar la foto para el informe',
       cropHint: 'Arrastre las esquinas o el recuadro para encuadrar la imagen del informe',
       applyCrop: 'Aplicar recorte',
-      cancelCrop: 'Cancelar',
     },
     report: {
       headerTitle: 'Informe Estructurado UltrAI Med',
