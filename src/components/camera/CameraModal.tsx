@@ -182,7 +182,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
               playsInline
               muted
               autoPlay
-              className="w-full h-full object-cover"
+              className="w-full h-full object-contain bg-black"
             />
 
             {/* Grid overlay */}

@@ -10,12 +10,19 @@ import { authService } from './authService';
 
 interface ExtractedMonitorFields {
   patientName?: string;
+  patientCpf?: string;
   patientBirthDate?: string;
   patientAge?: number;
   patientGender?: 'M' | 'F';
   specialty?: UltrasoundSpecialty;
   transducer?: TransducerType;
   measurements?: Array<{ label?: string; value: string }>;
+  imageFindings?: string;
+}
+
+interface ExtractImageFieldsResult {
+  fields: ExtractedMonitorFields | null;
+  error?: string;
 }
 
 class AiRadiologyEngine {
@@ -154,9 +161,19 @@ class AiRadiologyEngine {
   public static async extractImageFields(
     imageDataUrl: string,
     language: AppLanguage = 'pt'
-  ): Promise<ExtractedMonitorFields | null> {
+  ): Promise<ExtractImageFieldsResult> {
     const token = await authService.getIdToken();
-    if (!token) return null;
+    if (!token) {
+      return {
+        fields: null,
+        error:
+          language === 'en'
+            ? 'Session expired. Sign in again to read monitor data.'
+            : language === 'es'
+              ? 'Sesión expirada. Inicie sesión de nuevo para leer los datos.'
+              : 'Sessão expirada. Faça login novamente para ler os dados da foto.',
+      };
+    }
 
     const sessionId = authService.getCurrentActiveSessionId();
     const requestHeaders: Record<string, string> = {
@@ -171,7 +188,7 @@ class AiRadiologyEngine {
       const response = await fetch('/api/extract-image-fields', {
         method: 'POST',
         headers: requestHeaders,
-        signal: AbortSignal.timeout(18_000),
+        signal: AbortSignal.timeout(32_000),
         body: JSON.stringify({
           imageDataUrl,
           language,
@@ -179,7 +196,7 @@ class AiRadiologyEngine {
       });
 
       const rawBody = await response.text();
-      let data: { fields?: ExtractedMonitorFields; code?: string } = {};
+      let data: { fields?: ExtractedMonitorFields; error?: string; code?: string } = {};
       try {
         data = rawBody ? JSON.parse(rawBody) : {};
       } catch {
@@ -188,16 +205,41 @@ class AiRadiologyEngine {
 
       if (response.status === 401 && data.code === 'SESSION_REPLACED') {
         void authService.handleRemoteSessionReplaced(language);
-        return null;
+        return { fields: null };
       }
 
       if (!response.ok || !data.fields) {
-        return null;
+        return {
+          fields: null,
+          error:
+            data.error ||
+            (language === 'en'
+              ? 'Could not read monitor data from this photo.'
+              : language === 'es'
+                ? 'No fue posible leer los datos del monitor en esta foto.'
+                : 'Não foi possível ler os dados do monitor nesta foto.'),
+        };
       }
 
-      return data.fields;
-    } catch {
-      return null;
+      return { fields: data.fields };
+    } catch (err: unknown) {
+      const isTimeout =
+        err instanceof DOMException &&
+        (err.name === 'TimeoutError' || err.name === 'AbortError');
+      return {
+        fields: null,
+        error: isTimeout
+          ? language === 'en'
+            ? 'Automatic photo reading timed out. You can fill in the patient fields manually.'
+            : language === 'es'
+              ? 'La lectura automática de la foto tardó demasiado. Puede completar los datos manualmente.'
+              : 'A leitura automática da foto demorou mais que o esperado. Você pode preencher os dados manualmente.'
+          : language === 'en'
+            ? 'Connection issue while reading monitor data. You can fill in the fields manually.'
+            : language === 'es'
+              ? 'Problema de conexión al leer los datos del monitor. Puede completar los campos manualmente.'
+              : 'Falha de conexão ao ler os dados da foto. Você pode preencher os campos manualmente.',
+      };
     }
   }
 }

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { storageService } from './services/storageService';
 import { aiRadiologyEngine } from './services/aiRadiologyEngine';
+import { cameraService } from './services/cameraService';
 import { Patient } from './types/patient';
 import { UltrasoundExam, UltrasoundSpecialty, TransducerType, ExamMeasurement } from './types/ultrasound';
 import { StandardizedRadiologyReport } from './types/report';
@@ -148,8 +149,10 @@ export default function App() {
   const [transducer, setTransducer] = useState<TransducerType | ''>('');
   const [findingText, setFindingText] = useState<string>('');
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
+  const [isRotatingImage, setIsRotatingImage] = useState<boolean>(false);
   const [isExtractingImageFields, setIsExtractingImageFields] = useState<boolean>(false);
   const [extractedFieldsNotice, setExtractedFieldsNotice] = useState<string | null>(null);
+  const [extractedFieldsTone, setExtractedFieldsTone] = useState<'success' | 'warning'>('success');
   const [justGeneratedReport, setJustGeneratedReport] = useState<boolean>(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const extractRequestIdRef = useRef<number>(0);
@@ -388,33 +391,24 @@ export default function App() {
     });
   };
 
-  const applyImageToActiveExam = (imageDataUrl: string) => {
-    setCapturedImage(imageDataUrl);
-    setActiveCaliperValue(null);
-    setInputMode('CAMERA_IMAGE');
-    setAnalysisError(null);
-
-    const targetExamId = activeExamId || exams[0]?.id || null;
-    if (targetExamId) {
-      const exam = storageService.getExamById(targetExamId);
-      if (exam) {
-        exam.capturedImageUrl = imageDataUrl;
-        storageService.saveExam(exam);
-        setExams(storageService.getExams());
-      }
-    }
-    setActiveTab('diagnostic');
-
-    if (!targetExamId) return;
-
+  const runImageFieldExtraction = (imageDataUrl: string, targetExamId: string) => {
     const reqId = ++extractRequestIdRef.current;
     setIsExtractingImageFields(true);
     setExtractedFieldsNotice(null);
+    setExtractedFieldsTone('success');
 
     void (async () => {
       try {
-        const fields = await aiRadiologyEngine.extractImageFields(imageDataUrl, lang);
-        if (reqId !== extractRequestIdRef.current || !fields) return;
+        const { fields, error } = await aiRadiologyEngine.extractImageFields(imageDataUrl, lang);
+        if (reqId !== extractRequestIdRef.current) return;
+
+        if (error || !fields) {
+          if (error) {
+            setExtractedFieldsTone('warning');
+            setExtractedFieldsNotice(error);
+          }
+          return;
+        }
 
         const latestExam = storageService.getExamById(targetExamId);
         const latestPatient = latestExam
@@ -431,6 +425,7 @@ export default function App() {
 
         const wasPatientUntouched =
           !latestPatient.name.trim() &&
+          !(latestPatient.cpf || '').trim() &&
           !(latestPatient.birthDate || '').trim() &&
           !latestPatient.age;
 
@@ -444,6 +439,13 @@ export default function App() {
             patientChanged = true;
             filledCategories.push(patientLabel);
           }
+        }
+
+        if (fields.patientCpf && !(latestPatient.cpf || '').trim()) {
+          nextPatient.cpf = fields.patientCpf;
+          setPatientCpf(fields.patientCpf);
+          patientChanged = true;
+          filledCategories.push('CPF');
         }
 
         let computedAgeFromDob: number | null = null;
@@ -541,6 +543,19 @@ export default function App() {
           }
         }
 
+        if (fields.imageFindings && !(latestExam.manualFindingText || '').trim()) {
+          nextExam.manualFindingText = fields.imageFindings;
+          setFindingText(fields.imageFindings);
+          examChanged = true;
+          filledCategories.push(
+            lang === 'en'
+              ? 'Image findings'
+              : lang === 'es'
+                ? 'Hallazgos de la imagen'
+                : 'Achados da imagem'
+          );
+        }
+
         if (patientChanged) {
           storageService.savePatient(nextPatient);
           setPatients(storageService.getPatients());
@@ -552,6 +567,7 @@ export default function App() {
 
         if (filledCategories.length > 0) {
           const list = filledCategories.join(', ');
+          setExtractedFieldsTone('success');
           setExtractedFieldsNotice(
             lang === 'en'
               ? `Auto-filled from photo: ${list}. Review before generating the report.`
@@ -559,6 +575,28 @@ export default function App() {
                 ? `Completado desde la foto: ${list}. Revise antes de generar el informe.`
                 : `Preenchido pela foto: ${list}. Confira antes de gerar o laudo.`
           );
+        } else {
+          const hasAnyExtracted = Boolean(
+            fields.patientName ||
+              fields.patientCpf ||
+              fields.patientBirthDate ||
+              fields.patientAge ||
+              fields.patientGender ||
+              fields.specialty ||
+              fields.transducer ||
+              fields.imageFindings ||
+              (fields.measurements && fields.measurements.length > 0)
+          );
+          if (!hasAnyExtracted) {
+            setExtractedFieldsTone('warning');
+            setExtractedFieldsNotice(
+              lang === 'en'
+                ? 'No legible patient/monitor data found in this photo. You can fill in the fields manually.'
+                : lang === 'es'
+                  ? 'No se detectaron datos legibles del paciente en esta foto. Puede completar los campos manualmente.'
+                  : 'Não encontramos dados legíveis do paciente nessa foto. Você pode preencher os campos manualmente.'
+            );
+          }
         }
       } finally {
         if (reqId === extractRequestIdRef.current) {
@@ -566,6 +604,62 @@ export default function App() {
         }
       }
     })();
+  };
+
+  const applyImageToActiveExam = (imageDataUrl: string) => {
+    setCapturedImage(imageDataUrl);
+    setActiveCaliperValue(null);
+    setInputMode('CAMERA_IMAGE');
+    setAnalysisError(null);
+
+    const targetExamId = activeExamId || exams[0]?.id || null;
+    if (targetExamId) {
+      const exam = storageService.getExamById(targetExamId);
+      if (exam) {
+        exam.capturedImageUrl = imageDataUrl;
+        storageService.saveExam(exam);
+        setExams(storageService.getExams());
+      }
+    }
+    setActiveTab('diagnostic');
+
+    if (!targetExamId) return;
+    runImageFieldExtraction(imageDataUrl, targetExamId);
+  };
+
+  const handleRotateCapturedImage = async () => {
+    if (!capturedImage || isRotatingImage) return;
+    setIsRotatingImage(true);
+    try {
+      const rotated = await cameraService.rotateImageDataUrl(capturedImage, 90);
+      setCapturedImage(rotated);
+      setActiveCaliperValue(null);
+      const targetExamId = activeExamId || exams[0]?.id || null;
+      if (targetExamId) {
+        const exam = storageService.getExamById(targetExamId);
+        if (exam) {
+          exam.capturedImageUrl = rotated;
+          storageService.saveExam(exam);
+          setExams(storageService.getExams());
+        }
+      }
+    } finally {
+      setIsRotatingImage(false);
+    }
+  };
+
+  const handleCropCapturedImage = (croppedDataUrl: string) => {
+    setCapturedImage(croppedDataUrl);
+    setActiveCaliperValue(null);
+    const targetExamId = activeExamId || exams[0]?.id || null;
+    if (targetExamId) {
+      const exam = storageService.getExamById(targetExamId);
+      if (exam) {
+        exam.capturedImageUrl = croppedDataUrl;
+        storageService.saveExam(exam);
+        setExams(storageService.getExams());
+      }
+    }
   };
 
   const handleViewerMeasurementsChange = (nextMeasurements: ExamMeasurement[]) => {
@@ -1035,6 +1129,9 @@ export default function App() {
                       measurements={viewerMeasurements}
                       onMeasurementsChange={handleViewerMeasurementsChange}
                       onActiveCaliperChange={setActiveCaliperValue}
+                      onRotateImage={handleRotateCapturedImage}
+                      onCropImage={handleCropCapturedImage}
+                      isRotating={isRotatingImage}
                     />
                   ) : undefined
                 }
@@ -1044,6 +1141,7 @@ export default function App() {
                 isAnalyzing={isAnalyzing}
                 isExtractingImageFields={isExtractingImageFields}
                 extractedFieldsNotice={extractedFieldsNotice}
+                extractedFieldsTone={extractedFieldsTone}
                 onDismissExtractedNotice={() => setExtractedFieldsNotice(null)}
                 hasExistingReport={!!activeReport}
                 viewerMeasurementsCount={combinedViewerMeasurements.length}

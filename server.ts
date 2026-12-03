@@ -2825,23 +2825,32 @@ Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o sche
         }
 
         const ai = getAiClient();
-        const extractPrompt = `You are a medical ultrasound monitor OCR & metadata extractor.
-Inspect this ultrasound monitor photo / screenshot and extract ONLY data that is clearly visible and legible. NEVER guess or invent missing values.
+        const findingsLangLabel =
+          lang === "en"
+            ? "English"
+            : lang === "es"
+            ? "Spanish"
+            : "Brazilian Portuguese";
+        const extractPrompt = `You are a high-precision medical ultrasound monitor OCR, metadata, and preliminary sonographic findings extractor.
+Inspect the ENTIRE photo / screenshot (including all four edges and corners, even if the image is rotated 90°, 180°, or 270°, tilted, or has slight screen glare) and extract ALL clearly visible patient/exam metadata AND a brief objective description of the visible ultrasound findings. NEVER invent missing values.
 
 RULES:
-1. patientName: Extract patient full name ONLY if clearly shown in the monitor header (usually top-left or top bar). NEVER put hospital/clinic names, physician names, or ultrasound machine brands (GE, Voluson, Logiq, Mindray, Resona, Samsung, Philips, Epiq, Affiniti, Canon, Siemens, Acuson, Esaote, Sonosite, Butterfly). Return "" if absent or illegible.
-2. patientBirthDate: Extract patient date of birth ONLY if clearly labeled as DOB / DN / Nasc / Birth and clearly distinct from the exam date. Format strictly as DD/MM/YYYY. Return "" if absent or ambiguous.
-3. patientAge: Integer age in years ONLY if explicitly printed (e.g., "42Y", "35a", "58 anos"). Return 0 if absent or unclear.
-4. patientGender: Return "M" or "F" ONLY if clearly printed on the monitor header (M/F, Male/Female, Masc/Fem). Otherwise return "".
-5. specialty: Return ONE exact code from this list ONLY if clearly identifiable from the monitor preset/label or unmistakable sonographic anatomy, otherwise "":
+1. patientName: Extract the patient's full name from the ultrasound monitor header/bar (often top-left, top-center, or side bar if rotated). If printed in DICOM "LASTNAME, FIRSTNAME" or "LASTNAME^FIRSTNAME" format, return it in natural "FirstName LastName" order. NEVER put hospital/clinic names, physician/operator names (e.g., "Dr.", "Dra.", "Oper:"), or ultrasound machine brands (GE, Voluson, Logiq, Mindray, Resona, Samsung, Philips, Epiq, Affiniti, Canon, Toshiba, Siemens, Acuson, Esaote, Chison, Sonosite, Butterfly). Return "" if absent or illegible.
+2. patientCpf: Extract the patient's Brazilian CPF (11 digits, e.g., "123.456.789-00" or "12345678900") ONLY if clearly visible in the patient ID / CPF / Doc field. Return "" if absent or if the ID is not an 11-digit CPF.
+3. patientBirthDate: Extract the patient's date of birth if visible on the monitor header (labeled DOB / DN / D.N. / Nasc / Birth, OR a clearly older date printed next to the patient's name/sex/age that is distinct from the exam date). Format strictly as DD/MM/YYYY. Return "" if absent or ambiguous.
+4. patientAge: Integer age in years if printed on the monitor (e.g., "42Y", "042Y", "35a", "58 anos", "35Y 4M"). Return 0 if absent or unclear.
+5. patientGender: Return "M" or "F" if printed on the monitor header (M/F, Male/Female, Masc/Fem, Masculino/Feminino). Otherwise return "".
+6. specialty: Return ONE exact code from this list if clearly identifiable from the monitor exam preset/label (e.g., ABD/Abdome -> ABDOMEN, GIN/Pelv/TV -> PELVIC_GYN, OB/Obst/Morf -> OBSTETRIC_SECOND_TRIMESTER or OBSTETRIC_INITIAL/THIRD, Tir/Thyroid -> THYROID, Mama/Breast -> BREAST, Rim/Renal/Urin -> URINARY_KIDNEYS, Vasc/Doppler/Carot -> VASCULAR_DOPPLER, Partes Moles/Parede -> SOFT_TISSUES, Ombro -> MSK_SHOULDER, Joelho -> MSK_KNEE, etc.) OR unmistakable sonographic anatomy, otherwise "":
    ABDOMEN, CERVICAL, THYROID, BREAST, AXILLAE, URINARY_KIDNEYS, POCUS_FAST, PELVIC_GYN, OBSTETRIC_INITIAL, OBSTETRIC_SECOND_TRIMESTER, OBSTETRIC_THIRD_TRIMESTER, VASCULAR_DOPPLER, SOFT_TISSUES, MSK_SHOULDER, MSK_ARM, MSK_ELBOW, MSK_FOREARM, MSK_WRIST, MSK_HAND, MSK_HIP, MSK_THIGH, MSK_KNEE, MSK_LEG, MSK_ANKLE, MSK_FOOT
-6. transducer: Return ONE exact code ("CONVEX", "LINEAR", "SECTOR", "ENDOCAVITARY") ONLY if clearly identifiable from probe label (e.g., C1-5/4C/C5-1 -> CONVEX; L12-3/11L/L14-5 -> LINEAR; EV9-4/IC5-9/RIC -> ENDOCAVITARY; P4-2/S5-1/3Sc -> SECTOR) or unmistakable acoustic sector geometry, otherwise "".
-7. measurements: Array of caliper or biometry measurements printed on the ultrasound screen (e.g., {"label": "D1", "value": "4.2 cm"}, {"label": "BPD", "value": "52.3 mm"}, {"label": "Vol", "value": "14.5 mL"}). Ignore machine technical settings like MI, TIS, FPS, Freq (MHz), Depth (D 15cm), Gain (Gn), DR, or timestamps. Max 12 items. Return [] if none are visible.`;
+7. transducer: Return ONE exact code ("CONVEX", "LINEAR", "SECTOR", "ENDOCAVITARY") if clearly identifiable from probe label (e.g., C1-5/4C/C5-1/C5-2/SC6-1 -> CONVEX; L12-3/11L/12L/L14-5/ML6-15 -> LINEAR; EV9-4/IC5-9/RIC/V11-3/E8C -> ENDOCAVITARY; P4-2/S5-1/3Sc/M5Sc -> SECTOR) or unmistakable acoustic sector geometry, otherwise "".
+8. measurements: Array of caliper or biometry measurements printed on the ultrasound screen (e.g., {"label": "D1", "value": "4.2 cm"}, {"label": "BPD", "value": "52.3 mm"}, {"label": "Vol", "value": "14.5 mL"}). Ignore machine technical settings like MI, TIS, TIB, FPS, Freq (MHz), Depth (D 15cm), Gain (Gn), DR, or timestamps. Max 12 items. Return [] if none are visible.
+9. imageFindings: Write a concise, objective preliminary clinical description STRICTLY in ${findingsLangLabel} (1 to 3 short sentences, plain medical prose without markdown or bullet points) of what is actually visible in the ultrasound image (visualized organ/structure, echotexture/contours, focal lesions, cysts, calculi, wall thickening, fluid, dilation, Doppler flow, or normal sonographic appearance of the captured plane, incorporating any on-screen caliper measurements). This text will be reviewed and edited by the physician before generating the final report. If the image is not a readable ultrasound scan, return "".`;
 
         const extractResponseSchema = {
           type: Type.OBJECT,
           properties: {
             patientName: { type: Type.STRING },
+            patientCpf: { type: Type.STRING },
             patientBirthDate: { type: Type.STRING },
             patientAge: { type: Type.INTEGER },
             patientGender: { type: Type.STRING },
@@ -2858,15 +2867,18 @@ RULES:
                 required: ["label", "value"],
               },
             },
+            imageFindings: { type: Type.STRING },
           },
           required: [
             "patientName",
+            "patientCpf",
             "patientBirthDate",
             "patientAge",
             "patientGender",
             "specialty",
             "transducer",
             "measurements",
+            "imageFindings",
           ],
         };
 
@@ -2882,27 +2894,27 @@ RULES:
           ],
         };
 
-        const fastExtractConfig = {
-          responseMimeType: "application/json",
-          responseSchema: extractResponseSchema,
-          seed: 42,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-        };
-        const fallbackExtractConfig = {
+        const primaryExtractConfig = {
           responseMimeType: "application/json",
           responseSchema: extractResponseSchema,
           seed: 42,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         };
+        const fallbackExtractConfig = {
+          responseMimeType: "application/json",
+          responseSchema: extractResponseSchema,
+          seed: 42,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        };
 
         const response = await generateWithRetryAndFallback({
           ai,
-          primaryModel: FALLBACK_FAST_MODEL,
-          fallbackModel: PRIMARY_CLINICAL_MODEL,
+          primaryModel: PRIMARY_CLINICAL_MODEL,
+          fallbackModel: FALLBACK_FAST_MODEL,
           contents,
-          timeoutMs: 12_000,
-          retryBudgetMs: 8_000,
-          config: fastExtractConfig,
+          timeoutMs: 24_000,
+          retryBudgetMs: 12_000,
+          config: primaryExtractConfig,
           fallbackConfig: fallbackExtractConfig,
         });
 
@@ -2917,33 +2929,94 @@ RULES:
           }
         }
 
-        const rawName =
+        let rawName =
           typeof parsed.patientName === "string"
-            ? parsed.patientName.trim().slice(0, 120)
+            ? parsed.patientName
+                .replace(/\^+/g, " ")
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 120)
             : "";
+        if (rawName.includes(",")) {
+          const commaParts = rawName
+            .split(",")
+            .map((p) => p.trim())
+            .filter(Boolean);
+          if (commaParts.length === 2) {
+            rawName = `${commaParts[1]} ${commaParts[0]}`.trim();
+          }
+        }
+
+        const rawCpfDigits =
+          typeof parsed.patientCpf === "string"
+            ? parsed.patientCpf.replace(/\D/g, "")
+            : "";
+        const cleanCpf =
+          rawCpfDigits.length === 11
+            ? `${rawCpfDigits.slice(0, 3)}.${rawCpfDigits.slice(3, 6)}.${rawCpfDigits.slice(6, 9)}-${rawCpfDigits.slice(9, 11)}`
+            : "";
+
         const rawDob =
           typeof parsed.patientBirthDate === "string"
             ? parsed.patientBirthDate.trim()
             : "";
         let cleanDob = "";
-        if (/^\d{2}\/\d{2}\/\d{4}$/.test(rawDob)) {
-          cleanDob = rawDob;
-        } else if (/^\d{4}-\d{2}-\d{2}$/.test(rawDob)) {
-          cleanDob = `${rawDob.slice(8, 10)}/${rawDob.slice(5, 7)}/${rawDob.slice(0, 4)}`;
+        const dmyFull = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(rawDob);
+        const ymdFull = /^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/.exec(rawDob);
+        const dmyShort = /^(\d{1,2})[./-](\d{1,2})[./-](\d{2})$/.exec(rawDob);
+        if (dmyFull) {
+          const dd = dmyFull[1].padStart(2, "0");
+          const mm = dmyFull[2].padStart(2, "0");
+          const yyyy = dmyFull[3];
+          if (Number(dd) >= 1 && Number(dd) <= 31 && Number(mm) >= 1 && Number(mm) <= 12) {
+            cleanDob = `${dd}/${mm}/${yyyy}`;
+          }
+        } else if (ymdFull) {
+          const yyyy = ymdFull[1];
+          const mm = ymdFull[2].padStart(2, "0");
+          const dd = ymdFull[3].padStart(2, "0");
+          if (Number(dd) >= 1 && Number(dd) <= 31 && Number(mm) >= 1 && Number(mm) <= 12) {
+            cleanDob = `${dd}/${mm}/${yyyy}`;
+          }
+        } else if (dmyShort) {
+          const dd = dmyShort[1].padStart(2, "0");
+          const mm = dmyShort[2].padStart(2, "0");
+          const yy = Number(dmyShort[3]);
+          const currentYy = new Date().getFullYear() % 100;
+          const yyyy = String(yy <= currentYy ? 2000 + yy : 1900 + yy);
+          if (Number(dd) >= 1 && Number(dd) <= 31 && Number(mm) >= 1 && Number(mm) <= 12) {
+            cleanDob = `${dd}/${mm}/${yyyy}`;
+          }
         }
 
-        const rawAge = Number(parsed.patientAge);
+        const rawAgeVal =
+          typeof parsed.patientAge === "string"
+            ? Number(parsed.patientAge.replace(/[^\d]/g, ""))
+            : Number(parsed.patientAge);
         const cleanAge =
-          Number.isFinite(rawAge) && rawAge >= 1 && rawAge <= 120
-            ? Math.round(rawAge)
+          Number.isFinite(rawAgeVal) && rawAgeVal >= 1 && rawAgeVal <= 120
+            ? Math.round(rawAgeVal)
             : undefined;
 
         const rawGender =
           typeof parsed.patientGender === "string"
             ? parsed.patientGender.trim().toUpperCase()
             : "";
-        const cleanGender: "M" | "F" | undefined =
-          rawGender === "M" || rawGender === "F" ? rawGender : undefined;
+        let cleanGender: "M" | "F" | undefined;
+        if (
+          rawGender === "F" ||
+          rawGender.startsWith("FEM") ||
+          rawGender === "MULHER"
+        ) {
+          cleanGender = "F";
+        } else if (
+          rawGender === "M" ||
+          rawGender.startsWith("MASC") ||
+          rawGender === "MALE" ||
+          rawGender === "HOMEM"
+        ) {
+          cleanGender = "M";
+        }
 
         const rawSpec =
           typeof parsed.specialty === "string"
@@ -2972,9 +3045,18 @@ RULES:
           cleanMeasurements.push(lbl ? { label: lbl, value: val } : { value: val });
         }
 
+        const cleanImageFindings =
+          typeof parsed.imageFindings === "string"
+            ? parsed.imageFindings
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 1200)
+            : "";
+
         res.json({
           fields: {
             ...(rawName ? { patientName: rawName } : {}),
+            ...(cleanCpf ? { patientCpf: cleanCpf } : {}),
             ...(cleanDob ? { patientBirthDate: cleanDob } : {}),
             ...(cleanAge ? { patientAge: cleanAge } : {}),
             ...(cleanGender ? { patientGender: cleanGender } : {}),
@@ -2983,6 +3065,7 @@ RULES:
             ...(cleanMeasurements.length > 0
               ? { measurements: cleanMeasurements }
               : {}),
+            ...(cleanImageFindings ? { imageFindings: cleanImageFindings } : {}),
           },
         });
       } catch (err: unknown) {

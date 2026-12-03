@@ -71,7 +71,7 @@ class CameraService {
   public captureSnapshot(videoElement: HTMLVideoElement): string {
     const srcW = videoElement.videoWidth || 1280;
     const srcH = videoElement.videoHeight || 720;
-    const maxDim = 1280;
+    const maxDim = 1800;
     const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
 
     const canvas = document.createElement('canvas');
@@ -89,13 +89,13 @@ class CameraService {
     }
 
     ctx.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.85);
+    return canvas.toDataURL('image/jpeg', 0.9);
   }
 
   public async compressImageFile(
     file: File,
-    maxDim = 1280,
-    quality = 0.85
+    maxDim = 1800,
+    quality = 0.9
   ): Promise<string> {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -124,6 +124,67 @@ class CameraService {
       };
       reader.onerror = () => reject(new Error('Falha ao carregar imagem.'));
       reader.readAsDataURL(file);
+    });
+  }
+
+  public async rotateImageDataUrl(
+    sourceDataUrl: string,
+    degrees: 90 | 180 | 270 = 90,
+    quality = 0.92
+  ): Promise<string> {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const swapAxes = degrees === 90 || degrees === 270;
+        const canvas = document.createElement('canvas');
+        canvas.width = swapAxes ? img.height : img.width;
+        canvas.height = swapAxes ? img.width : img.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(sourceDataUrl);
+          return;
+        }
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.rotate((degrees * Math.PI) / 180);
+        ctx.drawImage(img, -img.width / 2, -img.height / 2);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => resolve(sourceDataUrl);
+      img.src = sourceDataUrl;
+    });
+  }
+
+  public async cropImageDataUrl(
+    sourceDataUrl: string,
+    rect: { x: number; y: number; width: number; height: number },
+    quality = 0.92
+  ): Promise<string> {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const clampedX = Math.max(0, Math.min(0.95, rect.x));
+        const clampedY = Math.max(0, Math.min(0.95, rect.y));
+        const clampedW = Math.max(0.05, Math.min(1 - clampedX, rect.width));
+        const clampedH = Math.max(0.05, Math.min(1 - clampedY, rect.height));
+
+        const sx = Math.round(clampedX * img.width);
+        const sy = Math.round(clampedY * img.height);
+        const sw = Math.max(1, Math.round(clampedW * img.width));
+        const sh = Math.max(1, Math.round(clampedH * img.height));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = sw;
+        canvas.height = sh;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(sourceDataUrl);
+          return;
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => resolve(sourceDataUrl);
+      img.src = sourceDataUrl;
     });
   }
 
