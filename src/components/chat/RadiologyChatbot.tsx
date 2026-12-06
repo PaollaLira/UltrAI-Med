@@ -74,6 +74,8 @@ interface RadiologyChatbotProps {
   messages: ChatMessage[];
   onMessagesChange: (messages: ChatMessage[]) => void;
   onClearHistory: () => void;
+  embedded?: boolean;
+  initialModelMode?: ChatModelMode;
 }
 
 export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
@@ -86,12 +88,14 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
   messages,
   onMessagesChange,
   onClearHistory,
+  embedded = false,
+  initialModelMode = 'fast',
 }) => {
   const { lang, t } = useLanguage();
   const locale = lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'pt-BR';
 
   const [input, setInput] = useState('');
-  const [modelMode, setModelMode] = useState<ChatModelMode>('fast');
+  const [modelMode, setModelMode] = useState<ChatModelMode>(initialModelMode);
   const [chatImageDataUrl, setChatImageDataUrl] = useState<string | null>(imageDataUrl || null);
   const [chatImageThumb, setChatImageThumb] = useState<string | null>(imageDataUrl || null);
   const [attachImage, setAttachImage] = useState<boolean>(!!imageDataUrl);
@@ -113,10 +117,10 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
   }, [imageDataUrl]);
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !embedded) {
       threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, isOpen, isSending]);
+  }, [messages, isOpen, isSending, embedded]);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -271,12 +275,22 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
   return (
     <>
       <aside
-        className="fixed inset-0 sm:inset-y-0 sm:left-auto sm:right-0 z-50 w-full sm:w-[440px] h-dvh bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col"
+        className={
+          embedded
+            ? 'w-full h-full bg-white dark:bg-slate-900 flex flex-col'
+            : 'fixed inset-0 sm:inset-y-0 sm:left-auto sm:right-0 z-50 w-full sm:w-[440px] h-dvh bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col'
+        }
         role="dialog"
         aria-label={t.chat.title}
       >
       {/* Header */}
-      <div className="pt-[calc(1.25rem+env(safe-area-inset-top))] sm:pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))] border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/80 flex items-center justify-between gap-2">
+      <div
+        className={`${
+          embedded
+            ? 'pt-4 pb-2.5 px-4'
+            : 'pt-[calc(1.25rem+env(safe-area-inset-top))] sm:pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))]'
+        } border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/80 flex items-center justify-between gap-2`}
+      >
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-teal-800 dark:bg-teal-700 text-cyan-300 flex items-center justify-center shrink-0">
             <MessageSquare className="w-4 h-4" />
@@ -347,7 +361,11 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
       </div>
 
       {/* Scrollable Thread */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50/50 dark:bg-slate-950/40 font-chat">
+      <div
+        className={`flex-1 overflow-y-auto ${
+          embedded ? 'p-3 space-y-2' : 'p-4 space-y-3'
+        } bg-slate-50/50 dark:bg-slate-950/40 font-chat`}
+      >
         {messages.length === 0 ? (
           <div className="space-y-4 py-2">
             <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -393,7 +411,11 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
               }`}
             >
               <div
-                className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-[13.5px] sm:text-sm leading-[1.6] tracking-[0.005em] whitespace-pre-wrap ${
+                className={`max-w-[88%] rounded-xl ${
+                  embedded
+                    ? 'px-3 py-2 text-[12.5px] leading-[1.45]'
+                    : 'px-3.5 py-2.5 text-[13.5px] sm:text-sm leading-[1.6]'
+                } tracking-[0.005em] whitespace-pre-wrap ${
                   msg.role === 'user'
                     ? 'bg-teal-800 text-white dark:bg-teal-700'
                     : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'
@@ -403,7 +425,9 @@ export const RadiologyChatbot: React.FC<RadiologyChatbotProps> = ({
                   <img
                     src={msg.imagePreview}
                     alt={t.chat.attachedImageTag}
-                    className="w-full max-h-44 object-contain rounded-lg mb-2 bg-black/30 border border-teal-700/50"
+                    className={`w-full ${
+                      embedded ? 'max-h-28' : 'max-h-44'
+                    } object-contain rounded-lg mb-1.5 bg-black/30 border border-teal-700/50`}
                   />
                 )}
                 {msg.attachedImage && (

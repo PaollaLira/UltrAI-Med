@@ -39,7 +39,7 @@ const SESSION_CACHE_PREFIX = 'ultrai_med_session_cache_v1_';
 const ACTIVE_SESSION_ID_PREFIX = 'ultrai_med_active_session_id_v1_';
 const SESSION_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const TRIAL_DAYS = 3;
+const TRIAL_DAYS = 7;
 
 interface CachedAuthSessionPayload {
   session: AuthSession;
@@ -176,7 +176,6 @@ interface RegionPricingDisplay {
   region: BillingRegion;
   currency: BillingCurrency;
   zeroDisplay: string;
-  month1Display: string;
   monthlyDisplay: string;
 }
 
@@ -192,24 +191,21 @@ export function getRegionPricingDisplay(
         region: 'br',
         currency: 'brl',
         zeroDisplay: isEn ? 'R$ 0.00' : 'R$ 0,00',
-        month1Display: isEn ? 'R$ 39.90' : 'R$ 39,90',
-        monthlyDisplay: isEn ? 'R$ 9.90' : 'R$ 9,90',
+        monthlyDisplay: isEn ? 'R$ 49.90' : 'R$ 49,90',
       };
     case 'latam':
       return {
         region: 'latam',
         currency: 'usd',
         zeroDisplay: isPt ? 'US$ 0,00' : 'US$ 0.00',
-        month1Display: isPt ? 'US$ 12,90' : 'US$ 12.90',
-        monthlyDisplay: isPt ? 'US$ 3,90' : 'US$ 3.90',
+        monthlyDisplay: isPt ? 'US$ 12,90' : 'US$ 12.90',
       };
     case 'eu':
       return {
         region: 'eu',
         currency: 'eur',
         zeroDisplay: isEn ? '€ 0.00' : '€ 0,00',
-        month1Display: isEn ? '€ 19.90' : '€ 19,90',
-        monthlyDisplay: isEn ? '€ 4.90' : '€ 4,90',
+        monthlyDisplay: isEn ? '€ 19.90' : '€ 19,90',
       };
     case 'us':
     default:
@@ -217,8 +213,7 @@ export function getRegionPricingDisplay(
         region: 'us',
         currency: 'usd',
         zeroDisplay: isPt ? 'US$ 0,00' : 'US$ 0.00',
-        month1Display: isPt ? 'US$ 19,90' : 'US$ 19.90',
-        monthlyDisplay: isPt ? 'US$ 4,90' : 'US$ 4.90',
+        monthlyDisplay: isPt ? 'US$ 19,90' : 'US$ 19.90',
       };
   }
 }
@@ -1157,9 +1152,9 @@ class AuthService {
           message: billing.eligibleForTrial
             ? tr(
                 lang,
-                `E-mail confirmado! Cadastre seu cartão de crédito na Stripe para liberar os 3 dias grátis (${zeroStr} hoje).`,
-                `Email verified! Add your credit card on Stripe to unlock your 3-day free trial (${zeroStr} today).`,
-                `¡Correo verificado! Registre su tarjeta de crédito en Stripe para activar sus 3 días gratis (${zeroStr} hoy).`
+                `E-mail confirmado! Cadastre seu cartão de crédito na Stripe para liberar os 7 dias grátis (${zeroStr} hoje).`,
+                `Email verified! Add your credit card on Stripe to unlock your 7-day free trial (${zeroStr} today).`,
+                `¡Correo verificado! Registre su tarjeta de crédito en Stripe para activar sus 7 días gratis (${zeroStr} hoy).`
               )
             : tr(
                 lang,
@@ -1210,9 +1205,9 @@ class AuthService {
         account: preview,
         message: tr(
           lang,
-          'Seu período de uso grátis de 3 dias expirou. Ative sua assinatura para continuar acessando o UltrAI Med.',
-          'Your 3-day free trial has expired. Please activate your subscription to continue accessing UltrAI Med.',
-          'Su período de prueba gratuito de 3 días ha expirado. Active su suscripción para seguir accediendo a UltrAI Med.'
+          'Seu período de uso grátis de 7 dias expirou. Ative sua assinatura para continuar acessando o UltrAI Med.',
+          'Your 7-day free trial has expired. Please activate your subscription to continue accessing UltrAI Med.',
+          'Su período de prueba gratuito de 7 días ha expirado. Active su suscripción para seguir accediendo a UltrAI Med.'
         ),
       };
     }
@@ -1546,9 +1541,9 @@ class AuthService {
           defaultName: state.defaultName,
           message: tr(
             lang,
-            'E-mail confirmado! Complete seus dados profissionais para liberar seus 3 dias grátis.',
-            'Email verified! Complete your professional details to activate your 3-day free trial.',
-            '¡Correo verificado! Complete sus datos profesionales para activar sus 3 días gratis.'
+            'E-mail confirmado! Complete seus dados profissionais para liberar seus 7 dias grátis.',
+            'Email verified! Complete your professional details to activate your 7-day free trial.',
+            '¡Correo verificado! Complete sus datos profesionales para activar sus 7 días gratis.'
           ),
         };
       }
@@ -1660,9 +1655,9 @@ class AuthService {
         email,
         message: tr(
           lang,
-          'Conta criada! Enviamos um link de confirmação para o seu e-mail. Confirme-o para liberar seus 3 dias grátis.',
-          'Account created! We sent a confirmation link to your email. Verify it to unlock your 3-day free trial.',
-          '¡Cuenta creada! Enviamos un enlace de confirmación a su correo. Verifíquelo para activar sus 3 días gratis.'
+          'Conta criada! Enviamos um link de confirmação para o seu e-mail. Confirme-o para liberar seus 7 dias grátis.',
+          'Account created! We sent a confirmation link to your email. Verify it to unlock your 7-day free trial.',
+          '¡Cuenta creada! Enviamos un enlace de confirmación a su correo. Verifíquelo para activar sus 7 días gratis.'
         ),
       };
     } catch (error) {

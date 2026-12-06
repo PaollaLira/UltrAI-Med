@@ -12,7 +12,6 @@ export interface BillingStatusSnapshot {
   subscriptionStatus: SubscriptionStatus;
   daysRemaining: number;
   eligibleForTrial: boolean;
-  requiresActivationFee: boolean;
   cancelAtPeriodEnd: boolean;
   currentPeriodEnd?: string;
   trialEnd?: string;

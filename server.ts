@@ -1,7 +1,9 @@
 import "dotenv/config";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer as createHttpServer } from "node:http";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
@@ -9,6 +11,7 @@ import { getApps, getApp, initializeApp as initializeAdminApp } from "firebase-a
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import Stripe from "stripe";
 import firebaseConfig from "./firebase-applet-config.json" with { type: "json" };
+import { renderReelsMp4Video } from "./reelsVideoService.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,13 +24,16 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB max decoded image size
 const ANALYZE_PER_MINUTE_LIMIT = 8;
 const ANALYZE_DAILY_LIMIT = 80;
+const TRIAL_ANALYZE_DAILY_LIMIT = 5;
 const EXTRACT_PER_MINUTE_LIMIT = 15;
 const EXTRACT_DAILY_LIMIT = 120;
+const TRIAL_EXTRACT_DAILY_LIMIT = 10;
 const CHAT_PER_MINUTE_LIMIT = 15;
 const CHAT_DAILY_LIMIT = 180;
+const TRIAL_CHAT_DAILY_LIMIT = 20;
 const PROFILE_CACHE_TTL_MS = 60_000;
 const STRIPE_STATUS_CACHE_TTL_MS = 60_000;
-const TRIAL_PERIOD_DAYS = 3;
+const TRIAL_PERIOD_DAYS = 7;
 
 type BillingPhase = "trial" | "month1_activation" | "recurring_monthly" | "none";
 type BillingRegion = "br" | "latam" | "us" | "eu";
@@ -36,15 +42,10 @@ type BillingCurrency = "brl" | "usd" | "eur";
 interface RegionPricingConfig {
   region: BillingRegion;
   currency: BillingCurrency;
-  month1Amount: number;
   monthlyAmount: number;
-  lookupMonth1: string;
   lookupMonthly: string;
-  month1ProductName: string;
-  month1ProductDescription: string;
   monthlyProductName: string;
   monthlyProductDescription: string;
-  month1PriceNickname: string;
   monthlyPriceNickname: string;
 }
 
@@ -52,66 +53,42 @@ const REGION_PRICING_CONFIG: Record<BillingRegion, RegionPricingConfig> = {
   br: {
     region: "br",
     currency: "brl",
-    month1Amount: 3990,
-    monthlyAmount: 990,
-    lookupMonth1: "ultrai_med_month1_3990_brl",
-    lookupMonthly: "ultrai_med_monthly_990_brl",
-    month1ProductName: "UltrAI Med (1º mês R$ 39,90 • depois R$ 9,90/mês)",
-    month1ProductDescription:
-      "Obs.: os R$ 39,90 referem-se apenas ao 1º mês após os 3 dias grátis. A partir do 2º mês, a renovação cai automaticamente para R$ 9,90/mês. Cancele quando quiser.",
-    monthlyProductName: "UltrAI Med",
+    monthlyAmount: 4990,
+    lookupMonthly: "ultrai_med_monthly_4990_brl",
+    monthlyProductName: "UltrAI Med — Assinatura Mensal",
     monthlyProductDescription:
-      "Assinatura mensal contínua (R$ 9,90/mês) — Copiloto médico de ultrassonografia diagnóstica com laudos estruturados e assistente clínico.",
-    month1PriceNickname: "UltrAI Med BR — 1º Mês R$ 39,90 (depois R$ 9,90/mês)",
-    monthlyPriceNickname: "UltrAI Med BR — Assinatura Mensal (R$ 9,90/mês)",
+      "7 dias grátis para testar na prática (R$ 0,00 hoje). Laudos de ultrassonografia com IA por foto ou texto, calculadoras e chat especialista. Após os 7 dias: R$ 49,90/mês. Cancele com 1 clique quando quiser.",
+    monthlyPriceNickname: "UltrAI Med BR — Mensal (R$ 49,90/mês)",
   },
   latam: {
     region: "latam",
     currency: "usd",
-    month1Amount: 1290,
-    monthlyAmount: 390,
-    lookupMonth1: "ultrai_med_latam_month1_1290_usd",
-    lookupMonthly: "ultrai_med_latam_monthly_390_usd",
-    month1ProductName: "UltrAI Med LatAm (1er mes US$ 12.90 • luego US$ 3.90/mes)",
-    month1ProductDescription:
-      "Nota: US$ 12.90 aplica solo al 1er mes tras los 3 días gratis; desde el 2º mes baja automáticamente a US$ 3.90/mes. / Month 1 only; US$ 3.90/mo from Month 2.",
-    monthlyProductName: "UltrAI Med LatAm",
+    monthlyAmount: 1290,
+    lookupMonthly: "ultrai_med_latam_monthly_1290_usd",
+    monthlyProductName: "UltrAI Med LatAm — Suscripción Mensual",
     monthlyProductDescription:
-      "Monthly subscription (US$ 3.90/mo) — Diagnostic ultrasound medical copilot with structured reports and clinical assistant.",
-    month1PriceNickname: "UltrAI Med LatAm — Month 1 US$ 12.90 (then US$ 3.90/mo)",
-    monthlyPriceNickname: "UltrAI Med LatAm — Monthly (US$ 3.90/mo)",
+      "7 días gratis para probar en la práctica (US$ 0.00 hoy). Informes ecográficos con IA, calculadoras y chat especialista. Luego US$ 12.90/mes. Cancela en 1 clic cuando quieras.",
+    monthlyPriceNickname: "UltrAI Med LatAm — Mensual (US$ 12.90/mes)",
   },
   us: {
     region: "us",
     currency: "usd",
-    month1Amount: 1990,
-    monthlyAmount: 490,
-    lookupMonth1: "ultrai_med_us_month1_1990_usd",
-    lookupMonthly: "ultrai_med_us_monthly_490_usd",
-    month1ProductName: "UltrAI Med (Month 1 US$ 19.90 • then US$ 4.90/mo)",
-    month1ProductDescription:
-      "Note: US$ 19.90 applies to Month 1 only after your 3-day free trial. From Month 2 onward, renewal automatically drops to US$ 4.90/month. Cancel anytime.",
-    monthlyProductName: "UltrAI Med Global",
+    monthlyAmount: 1990,
+    lookupMonthly: "ultrai_med_us_monthly_1990_usd",
+    monthlyProductName: "UltrAI Med — Monthly Subscription",
     monthlyProductDescription:
-      "Monthly subscription (US$ 4.90/mo) — Diagnostic ultrasound medical copilot with structured reports and clinical assistant.",
-    month1PriceNickname: "UltrAI Med US/Global — Month 1 US$ 19.90 (then US$ 4.90/mo)",
-    monthlyPriceNickname: "UltrAI Med US/Global — Monthly (US$ 4.90/mo)",
+      "7-day free trial to test in your clinical routine ($0.00 today). AI ultrasound reporting by photo or text, medical calculators, and specialist chat. Then US$ 19.90/month. Cancel anytime in 1 click.",
+    monthlyPriceNickname: "UltrAI Med US/Global — Monthly (US$ 19.90/mo)",
   },
   eu: {
     region: "eu",
     currency: "eur",
-    month1Amount: 1990,
-    monthlyAmount: 490,
-    lookupMonth1: "ultrai_med_eu_month1_1990_eur",
-    lookupMonthly: "ultrai_med_eu_monthly_490_eur",
-    month1ProductName: "UltrAI Med Europe (Month 1 € 19.90 • then € 4.90/mo)",
-    month1ProductDescription:
-      "Note: € 19.90 applies to Month 1 only after your 3-day free trial. From Month 2 onward, renewal automatically drops to € 4.90/month. Cancel anytime.",
-    monthlyProductName: "UltrAI Med Europe",
+    monthlyAmount: 1990,
+    lookupMonthly: "ultrai_med_eu_monthly_1990_eur",
+    monthlyProductName: "UltrAI Med Europe — Monthly Subscription",
     monthlyProductDescription:
-      "Monthly subscription (€ 4.90/mo) — Diagnostic ultrasound medical copilot with structured reports and clinical assistant.",
-    month1PriceNickname: "UltrAI Med Europe — Month 1 € 19.90 (then € 4.90/mo)",
-    monthlyPriceNickname: "UltrAI Med Europe — Monthly (€ 4.90/mo)",
+      "7-day free trial to test in your clinical routine (€ 0.00 today). AI ultrasound reporting by photo or text, medical calculators, and specialist chat. Then € 19.90/month. Cancel anytime in 1 click.",
+    monthlyPriceNickname: "UltrAI Med Europe — Monthly (€ 19.90/mo)",
   },
 };
 
@@ -122,19 +99,56 @@ function parseBillingRegion(raw?: unknown): BillingRegion {
   return "br";
 }
 
+function formatCentsWithCurrency(
+  cents: number,
+  currency: BillingCurrency,
+  lang: AppLang
+): string {
+  const decimalSep = lang === "en" || (currency === "usd" && lang === "es") ? "." : ",";
+  const valueStr = (cents / 100).toFixed(2).replace(".", decimalSep);
+  if (currency === "brl") return `R$ ${valueStr}`;
+  if (currency === "eur") return `€ ${valueStr}`;
+  return `US$ ${valueStr}`;
+}
+
 function formatRegionAmount(
   region: BillingRegion,
   lang: AppLang,
-  kind: "zero" | "month1" | "monthly"
+  kind: "zero" | "monthly"
 ): string {
   const cfg = REGION_PRICING_CONFIG[region];
-  const cents =
-    kind === "zero" ? 0 : kind === "month1" ? cfg.month1Amount : cfg.monthlyAmount;
-  const decimalSep = lang === "en" || cfg.currency === "usd" && lang === "es" ? "." : ",";
-  const valueStr = (cents / 100).toFixed(2).replace(".", decimalSep);
-  if (cfg.currency === "brl") return `R$ ${valueStr}`;
-  if (cfg.currency === "eur") return `€ ${valueStr}`;
-  return `US$ ${valueStr}`;
+  const cents = kind === "zero" ? 0 : cfg.monthlyAmount;
+  return formatCentsWithCurrency(cents, cfg.currency, lang);
+}
+
+function buildStripeCheckoutMessages(params: {
+  eligibleForTrial: boolean;
+  lang: AppLang;
+  zeroDisplay: string;
+  monthlyDisplay: string;
+}): { submitMessage: string; afterSubmitMessage: string } {
+  const { eligibleForTrial, lang, zeroDisplay, monthlyDisplay } = params;
+  const submitMessage = eligibleForTrial
+    ? lang === "en"
+      ? `🔒 ${zeroDisplay} today — your 7-day free trial starts right now! Your card simply validates your medical access and keeps trials fair. Test freely with no commitment: cancel in 1 click before day 7 and pay nothing. After 7 days: ${monthlyDisplay}/mo.`
+      : lang === "es"
+      ? `🔒 ${zeroDisplay} hoy — ¡tus 7 días gratis comienzan ahora! La tarjeta solo valida tu acceso profesional y evita registros duplicados. Pruébalo sin compromiso: cancela en 1 clic antes del 7º día y no pagarás nada. Después de los 7 días: ${monthlyDisplay}/mes.`
+      : `🔒 ${zeroDisplay} hoje — seus 7 dias grátis começam agora! O cartão serve apenas para validar seu acesso profissional e evitar cadastros duplicados. Teste sem compromisso: se não quiser continuar, cancele com 1 clique antes do 7º dia e nada será cobrado. Após os 7 dias: ${monthlyDisplay}/mês.`
+    : lang === "en"
+    ? `🔒 Monthly subscription at ${monthlyDisplay}/mo with instant full access. Protected by Stripe — cancel anytime in 1 click inside the app.`
+    : lang === "es"
+    ? `🔒 Suscripción mensual de ${monthlyDisplay}/mes con acceso completo inmediato. Protegido por Stripe — cancela en 1 clic desde la app.`
+    : `🔒 Assinatura mensal de ${monthlyDisplay}/mês com acesso completo imediato. Protegido pela Stripe — cancele com 1 clique quando quiser direto no app.`;
+
+  const afterSubmitMessage = eligibleForTrial
+    ? lang === "en"
+      ? `✨ 7-day free trial protected by Stripe! Zero charge today — cancel anytime inside the app before day 7.`
+      : lang === "es"
+      ? `✨ ¡7 días gratis protegidos por Stripe! Sin cobros hoy — cancela en cualquier momento desde la app antes del 7º día.`
+      : `✨ 7 dias grátis com proteção Stripe! Nada é cobrado hoje e você mantém controle total para cancelar a qualquer momento dentro do aplicativo.`
+    : submitMessage;
+
+  return { submitMessage, afterSubmitMessage };
 }
 
 interface ServerBillingSnapshot {
@@ -143,7 +157,6 @@ interface ServerBillingSnapshot {
   subscriptionStatus: "trial" | "active" | "expired";
   daysRemaining: number;
   eligibleForTrial: boolean;
-  requiresActivationFee: boolean;
   cancelAtPeriodEnd: boolean;
   currentPeriodEnd?: string;
   trialEnd?: string;
@@ -156,7 +169,7 @@ interface ServerBillingSnapshot {
   monthlyDisplay?: string;
 }
 
-interface RegionStripePrices {
+interface LegacyStripePrices {
   month1PriceId: string;
   monthlyPriceId: string;
 }
@@ -181,8 +194,8 @@ const dailyQuotaCounts = new Map<string, { dateKey: string; count: number }>();
 
 let cachedStripeClient: Stripe | null = null;
 let cachedStripeSecretKey = "";
-const cachedStripePricesByRegion = new Map<BillingRegion, RegionStripePrices>();
-const ensureStripePricesPromises = new Map<BillingRegion, Promise<RegionStripePrices>>();
+const cachedStripePriceIdByRegion = new Map<BillingRegion, string>();
+const ensureStripePricePromises = new Map<BillingRegion, Promise<string>>();
 
 function resolveConfiguredStripeKey(): string {
   const rawLiveKey = process.env.STRIPE_LIVE_SECRET_KEY?.trim();
@@ -217,8 +230,8 @@ function getStripeClient(): Stripe | null {
   if (!cachedStripeClient || cachedStripeSecretKey !== key) {
     cachedStripeClient = new Stripe(key, { timeout: 10_000 });
     cachedStripeSecretKey = key;
-    cachedStripePricesByRegion.clear();
-    ensureStripePricesPromises.clear();
+    cachedStripePriceIdByRegion.clear();
+    ensureStripePricePromises.clear();
   }
   return cachedStripeClient;
 }
@@ -420,30 +433,21 @@ function injectAbsoluteSocialMetaUrls(html: string, origin: string): string {
 async function ensureStripePricesForRegion(
   stripe: Stripe,
   region: BillingRegion
-): Promise<RegionStripePrices> {
-  const cached = cachedStripePricesByRegion.get(region);
+): Promise<string> {
+  const cached = cachedStripePriceIdByRegion.get(region);
   if (cached) return cached;
-  const inflight = ensureStripePricesPromises.get(region);
+  const inflight = ensureStripePricePromises.get(region);
   if (inflight) return inflight;
 
   const cfg = REGION_PRICING_CONFIG[region];
 
-  const promise = (async (): Promise<RegionStripePrices> => {
+  const promise = (async (): Promise<string> => {
     const listedPrices = await stripe.prices.list({
-      lookup_keys: [cfg.lookupMonth1, cfg.lookupMonthly],
+      lookup_keys: [cfg.lookupMonthly],
       active: true,
       limit: 10,
       expand: ["data.product"],
     });
-
-    const matchedMonth1Price = listedPrices.data.find(
-      (p) =>
-        p.lookup_key === cfg.lookupMonth1 &&
-        p.unit_amount === cfg.month1Amount &&
-        p.currency === cfg.currency &&
-        p.metadata?.tierVersion === "v2"
-    );
-    let month1PriceId = matchedMonth1Price?.id;
 
     const matchedMonthlyPrice = listedPrices.data.find(
       (p) =>
@@ -453,31 +457,7 @@ async function ensureStripePricesForRegion(
     );
     let monthlyPriceId = matchedMonthlyPrice?.id;
 
-    // Ensure existing Stripe product names/descriptions stay in sync with current copy
-    if (
-      matchedMonth1Price?.product &&
-      typeof matchedMonth1Price.product === "object" &&
-      !("deleted" in matchedMonth1Price.product && matchedMonth1Price.product.deleted)
-    ) {
-      const prod = matchedMonth1Price.product;
-      if (
-        prod.name !== cfg.month1ProductName ||
-        prod.description !== cfg.month1ProductDescription ||
-        prod.metadata?.billingRegion !== region
-      ) {
-        await stripe.products.update(prod.id, {
-          name: cfg.month1ProductName,
-          description: cfg.month1ProductDescription,
-          metadata: {
-            ...prod.metadata,
-            app: "ultrai_med",
-            billingRegion: region,
-            tier: "month1_v2",
-          },
-        });
-      }
-    }
-
+    // Ensure existing Stripe product name/description stays in sync with current copy
     if (
       matchedMonthlyPrice?.product &&
       typeof matchedMonthlyPrice.product === "object" &&
@@ -496,13 +476,13 @@ async function ensureStripePricesForRegion(
             ...prod.metadata,
             app: "ultrai_med",
             billingRegion: region,
-            tier: "recurring_monthly",
+            tier: "recurring_monthly_flat",
           },
         });
       }
     }
 
-    if (!month1PriceId || !monthlyPriceId) {
+    if (!monthlyPriceId) {
       const products = await stripe.products.list({ active: true, limit: 100 });
 
       const matchesRegion = (prod: Stripe.Product) => {
@@ -514,8 +494,14 @@ async function ensureStripePricesForRegion(
       };
 
       let monthlyProduct = products.data.find(
-        (prod) => matchesRegion(prod) && prod.metadata?.tier !== "month1_v2"
+        (prod) => matchesRegion(prod) && prod.metadata?.tier === "recurring_monthly_flat"
       );
+
+      if (!monthlyProduct) {
+        monthlyProduct = products.data.find(
+          (prod) => matchesRegion(prod) && prod.metadata?.tier !== "month1_v2"
+        );
+      }
 
       if (!monthlyProduct) {
         monthlyProduct = await stripe.products.create({
@@ -524,13 +510,14 @@ async function ensureStripePricesForRegion(
           metadata: {
             app: "ultrai_med",
             billingRegion: region,
-            tier: "recurring_monthly",
+            tier: "recurring_monthly_flat",
           },
         });
       } else if (
         monthlyProduct.name !== cfg.monthlyProductName ||
         monthlyProduct.description !== cfg.monthlyProductDescription ||
-        monthlyProduct.metadata?.billingRegion !== region
+        monthlyProduct.metadata?.billingRegion !== region ||
+        monthlyProduct.metadata?.tier !== "recurring_monthly_flat"
       ) {
         monthlyProduct = await stripe.products.update(monthlyProduct.id, {
           name: cfg.monthlyProductName,
@@ -539,88 +526,35 @@ async function ensureStripePricesForRegion(
             ...monthlyProduct.metadata,
             app: "ultrai_med",
             billingRegion: region,
-            tier: "recurring_monthly",
+            tier: "recurring_monthly_flat",
           },
         });
       }
 
-      let month1Product = products.data.find(
-        (prod) => matchesRegion(prod) && prod.metadata?.tier === "month1_v2"
-      );
-
-      if (!month1Product) {
-        month1Product = await stripe.products.create({
-          name: cfg.month1ProductName,
-          description: cfg.month1ProductDescription,
-          metadata: {
-            app: "ultrai_med",
-            billingRegion: region,
-            tier: "month1_v2",
-          },
-        });
-      } else if (
-        month1Product.name !== cfg.month1ProductName ||
-        month1Product.description !== cfg.month1ProductDescription ||
-        month1Product.metadata?.billingRegion !== region
-      ) {
-        month1Product = await stripe.products.update(month1Product.id, {
-          name: cfg.month1ProductName,
-          description: cfg.month1ProductDescription,
-          metadata: {
-            ...month1Product.metadata,
-            app: "ultrai_med",
-            billingRegion: region,
-            tier: "month1_v2",
-          },
-        });
-      }
-
-      if (!month1PriceId) {
-        const createdMonth1 = await stripe.prices.create({
-          product: month1Product.id,
-          unit_amount: cfg.month1Amount,
-          currency: cfg.currency,
-          recurring: { interval: "month", interval_count: 1 },
-          lookup_key: cfg.lookupMonth1,
-          transfer_lookup_key: true,
-          nickname: cfg.month1PriceNickname,
-          metadata: {
-            app: "ultrai_med",
-            billingRegion: region,
-            tier: "month1_activation",
-            tierVersion: "v2",
-          },
-        });
-        month1PriceId = createdMonth1.id;
-      }
-
-      if (!monthlyPriceId) {
-        const createdMonthly = await stripe.prices.create({
-          product: monthlyProduct.id,
-          unit_amount: cfg.monthlyAmount,
-          currency: cfg.currency,
-          recurring: { interval: "month", interval_count: 1 },
-          lookup_key: cfg.lookupMonthly,
-          transfer_lookup_key: true,
-          nickname: cfg.monthlyPriceNickname,
-          metadata: {
-            app: "ultrai_med",
-            billingRegion: region,
-            tier: "recurring_monthly",
-          },
-        });
-        monthlyPriceId = createdMonthly.id;
-      }
+      const createdMonthly = await stripe.prices.create({
+        product: monthlyProduct.id,
+        unit_amount: cfg.monthlyAmount,
+        currency: cfg.currency,
+        recurring: { interval: "month", interval_count: 1 },
+        lookup_key: cfg.lookupMonthly,
+        transfer_lookup_key: true,
+        nickname: cfg.monthlyPriceNickname,
+        metadata: {
+          app: "ultrai_med",
+          billingRegion: region,
+          tier: "recurring_monthly_flat",
+        },
+      });
+      monthlyPriceId = createdMonthly.id;
     }
 
-    const resolved: RegionStripePrices = { month1PriceId, monthlyPriceId };
-    cachedStripePricesByRegion.set(region, resolved);
-    return resolved;
+    cachedStripePriceIdByRegion.set(region, monthlyPriceId);
+    return monthlyPriceId;
   })().finally(() => {
-    ensureStripePricesPromises.delete(region);
+    ensureStripePricePromises.delete(region);
   });
 
-  ensureStripePricesPromises.set(region, promise);
+  ensureStripePricePromises.set(region, promise);
   return promise;
 }
 
@@ -641,7 +575,10 @@ function inferRegionFromSubscription(sub: Stripe.Subscription): BillingRegion {
 
   if (currency === "eur") return "eu";
   if (currency === "usd") {
-    if (amount === REGION_PRICING_CONFIG.latam.month1Amount || amount === REGION_PRICING_CONFIG.latam.monthlyAmount) {
+    if (
+      amount === REGION_PRICING_CONFIG.latam.monthlyAmount ||
+      amount === LEGACY_GRANDFATHERED_PRICING.latam.monthlyAmount
+    ) {
       return "latam";
     }
     return "us";
@@ -785,6 +722,61 @@ function extractSchedulePhaseDiscounts(
     );
 }
 
+const LEGACY_GRANDFATHERED_PRICING: Record<
+  BillingRegion,
+  { lookupMonth1: string; lookupMonthly: string; month1Amount: number; monthlyAmount: number }
+> = {
+  br: {
+    lookupMonth1: "ultrai_med_month1_3990_brl",
+    lookupMonthly: "ultrai_med_monthly_990_brl",
+    month1Amount: 3990,
+    monthlyAmount: 990,
+  },
+  latam: {
+    lookupMonth1: "ultrai_med_latam_month1_1290_usd",
+    lookupMonthly: "ultrai_med_latam_monthly_390_usd",
+    month1Amount: 1290,
+    monthlyAmount: 390,
+  },
+  us: {
+    lookupMonth1: "ultrai_med_us_month1_1990_usd",
+    lookupMonthly: "ultrai_med_us_monthly_490_usd",
+    month1Amount: 1990,
+    monthlyAmount: 490,
+  },
+  eu: {
+    lookupMonth1: "ultrai_med_eu_month1_1990_eur",
+    lookupMonthly: "ultrai_med_eu_monthly_490_eur",
+    month1Amount: 1990,
+    monthlyAmount: 490,
+  },
+};
+
+function isLegacyPlanFlow(planFlow?: string): boolean {
+  return (
+    planFlow === "trial3d_month1_then_monthly" ||
+    planFlow === "trial3d_3990_then_990" ||
+    planFlow === "activation_month1_then_monthly" ||
+    planFlow === "activation3990_then_990"
+  );
+}
+
+async function resolveLegacyStripePricesForRegion(
+  stripe: Stripe,
+  region: BillingRegion
+): Promise<LegacyStripePrices | null> {
+  const legacy = LEGACY_GRANDFATHERED_PRICING[region];
+  const listed = await stripe.prices.list({
+    lookup_keys: [legacy.lookupMonth1, legacy.lookupMonthly],
+    active: true,
+    limit: 10,
+  });
+  const month1 = listed.data.find((p) => p.lookup_key === legacy.lookupMonth1)?.id;
+  const monthly = listed.data.find((p) => p.lookup_key === legacy.lookupMonthly)?.id;
+  if (!month1 || !monthly) return null;
+  return { month1PriceId: month1, monthlyPriceId: monthly };
+}
+
 async function applyBillingScheduleIfNeeded(
   stripe: Stripe,
   sub: Stripe.Subscription
@@ -793,13 +785,17 @@ async function applyBillingScheduleIfNeeded(
   if (
     sub.metadata?.scheduleConfigured === "true" ||
     sub.schedule ||
-    sub.cancel_at_period_end
+    sub.cancel_at_period_end ||
+    !isLegacyPlanFlow(planFlow)
   ) {
     return sub;
   }
 
   const region = inferRegionFromSubscription(sub);
-  const prices = await ensureStripePricesForRegion(stripe, region);
+  const prices = await resolveLegacyStripePricesForRegion(stripe, region);
+  if (!prices) {
+    return sub;
+  }
 
   const isTrialThenMonth1 =
     planFlow === "trial3d_month1_then_monthly" ||
@@ -853,7 +849,7 @@ async function applyBillingScheduleIfNeeded(
         },
       });
     } catch (err) {
-      console.error(`Erro ao configurar SubscriptionSchedule (trial -> month1 -> monthly, ${region}):`, err);
+      console.error(`Erro ao configurar SubscriptionSchedule legado (trial -> month1 -> monthly, ${region}):`, err);
       return sub;
     }
   }
@@ -895,7 +891,7 @@ async function applyBillingScheduleIfNeeded(
         },
       });
     } catch (err) {
-      console.error(`Erro ao configurar SubscriptionSchedule (month1 -> monthly, ${region}):`, err);
+      console.error(`Erro ao configurar SubscriptionSchedule legado (month1 -> monthly, ${region}):`, err);
       return sub;
     }
   }
@@ -908,12 +904,16 @@ function withLocalizedRegionDisplays(
   lang: AppLang
 ): ServerBillingSnapshot {
   if (!snapshot.region) return snapshot;
+  if (snapshot.hasAccess && snapshot.monthlyDisplay) {
+    return snapshot;
+  }
   const cfg = REGION_PRICING_CONFIG[snapshot.region];
+  const monthlyDisplay = formatRegionAmount(snapshot.region, lang, "monthly");
   return {
     ...snapshot,
     currency: cfg.currency,
-    month1Display: formatRegionAmount(snapshot.region, lang, "month1"),
-    monthlyDisplay: formatRegionAmount(snapshot.region, lang, "monthly"),
+    month1Display: monthlyDisplay,
+    monthlyDisplay,
   };
 }
 
@@ -946,7 +946,6 @@ async function getStripeBillingStatusForUser(
       subscriptionStatus: "expired",
       daysRemaining: 0,
       eligibleForTrial: true,
-      requiresActivationFee: true,
       cancelAtPeriodEnd: false,
       billingPhase: "none",
     };
@@ -968,7 +967,7 @@ async function getStripeBillingStatusForUser(
   if (activeOrTrialSub) {
     const region = inferRegionFromSubscription(activeOrTrialSub);
     const cfg = REGION_PRICING_CONFIG[region];
-    const prices = await ensureStripePricesForRegion(stripe, region);
+    const legacyCfg = LEGACY_GRANDFATHERED_PRICING[region];
     const sub = await applyBillingScheduleIfNeeded(stripe, activeOrTrialSub);
 
     const periodEndSec =
@@ -981,17 +980,27 @@ async function getStripeBillingStatusForUser(
         ? periodEndSec * 1000
         : now + 30 * DAY_MS;
     const daysRemaining = Math.max(1, Math.ceil((targetEndMs - now) / DAY_MS));
-    const currentPrice = sub.items?.data?.[0]?.price;
-    const currentPriceId = currentPrice?.id;
-    const currentPriceAmount = currentPrice?.unit_amount;
+
+    const actualPrice = sub.items?.data?.[0]?.price;
+    const actualAmount = actualPrice?.unit_amount ?? cfg.monthlyAmount;
+    const isGrandfatheredLegacy =
+      isLegacyPlanFlow(sub.metadata?.planFlow) ||
+      actualAmount === legacyCfg.monthlyAmount ||
+      (region === "br" && actualAmount === legacyCfg.month1Amount);
 
     const billingPhase: BillingPhase =
       sub.status === "trialing"
         ? "trial"
-        : currentPriceId === prices.month1PriceId ||
-          currentPriceAmount === cfg.month1Amount
+        : isGrandfatheredLegacy && actualAmount === legacyCfg.month1Amount
         ? "month1_activation"
         : "recurring_monthly";
+
+    const displayMonth1Amount = isGrandfatheredLegacy
+      ? legacyCfg.month1Amount
+      : actualAmount;
+    const displayMonthlyAmount = isGrandfatheredLegacy
+      ? legacyCfg.monthlyAmount
+      : actualAmount;
 
     const snapshot: ServerBillingSnapshot = {
       stripeConfigured: true,
@@ -999,7 +1008,6 @@ async function getStripeBillingStatusForUser(
       subscriptionStatus: sub.status === "trialing" ? "trial" : "active",
       daysRemaining,
       eligibleForTrial: false,
-      requiresActivationFee: false,
       cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end || sub.cancel_at),
       currentPeriodEnd: periodEndSec
         ? new Date(periodEndSec * 1000).toISOString()
@@ -1012,21 +1020,11 @@ async function getStripeBillingStatusForUser(
       expiresAtMs: targetEndMs,
       region,
       currency: cfg.currency,
-      month1Display: formatRegionAmount(region, lang, "month1"),
-      monthlyDisplay: formatRegionAmount(region, lang, "monthly"),
+      month1Display: formatCentsWithCurrency(displayMonth1Amount, cfg.currency, lang),
+      monthlyDisplay: formatCentsWithCurrency(displayMonthlyAmount, cfg.currency, lang),
     };
     stripeBillingCache.set(params.uid, { snapshot, cachedAt: now });
     return snapshot;
-  }
-
-  let hasPaidInvoice = false;
-  if (hasPriorSubscription) {
-    const invoices = await stripe.invoices.list({
-      customer: customer.id,
-      status: "paid",
-      limit: 10,
-    });
-    hasPaidInvoice = invoices.data.some((inv) => inv.amount_paid > 0);
   }
 
   const latestSub = subs.data[0];
@@ -1040,7 +1038,6 @@ async function getStripeBillingStatusForUser(
       subscriptionStatus: "expired",
       daysRemaining: 0,
       eligibleForTrial: !hasPriorSubscription,
-      requiresActivationFee: !hasPaidInvoice,
       cancelAtPeriodEnd: Boolean(
         latestSub?.cancel_at_period_end || latestSub?.cancel_at
       ),
@@ -1067,11 +1064,50 @@ function estimateBase64Bytes(base64Data: string): number {
   return Math.max(0, Math.floor((base64Data.length * 3) / 4) - padding);
 }
 
+const DAILY_QUOTA_STORE_PATH = path.join(os.tmpdir(), "ultrai-daily-quota.json");
+let dailyQuotaStoreLoaded = false;
+
+function loadDailyQuotaStoreOnce(): void {
+  if (dailyQuotaStoreLoaded) return;
+  dailyQuotaStoreLoaded = true;
+  try {
+    if (!fs.existsSync(DAILY_QUOTA_STORE_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(DAILY_QUOTA_STORE_PATH, "utf-8")) as Record<
+      string,
+      { dateKey?: string; count?: number }
+    >;
+    const todayKey = getUtcDateKey();
+    for (const [k, entry] of Object.entries(raw)) {
+      if (entry && entry.dateKey === todayKey && typeof entry.count === "number" && entry.count > 0) {
+        dailyQuotaCounts.set(k, { dateKey: todayKey, count: entry.count });
+      }
+    }
+  } catch {
+    // ignore corrupt/unavailable temp file
+  }
+}
+
+function persistDailyQuotaStore(todayKey: string): void {
+  try {
+    const out: Record<string, { dateKey: string; count: number }> = {};
+    for (const [k, entry] of dailyQuotaCounts.entries()) {
+      if (entry.dateKey === todayKey) {
+        out[k] = entry;
+      }
+    }
+    fs.writeFileSync(DAILY_QUOTA_STORE_PATH, JSON.stringify(out), "utf-8");
+  } catch {
+    // non-fatal disk write error
+  }
+}
+
 function checkAndConsumeUserQuota(
   uid: string,
   scope: "analyze" | "chat" | "extract",
-  lang: AppLang
+  lang: AppLang,
+  isTrial = false
 ): { ok: true } | { ok: false; retryAfterSec: number; message: string } {
+  loadDailyQuotaStoreOnce();
   const now = Date.now();
   const key = `${scope}:${uid}`;
 
@@ -1081,12 +1117,17 @@ function checkAndConsumeUserQuota(
       : scope === "extract"
       ? EXTRACT_PER_MINUTE_LIMIT
       : CHAT_PER_MINUTE_LIMIT;
-  const dailyLimit =
-    scope === "analyze"
-      ? ANALYZE_DAILY_LIMIT
+  const dailyLimit = isTrial
+    ? scope === "analyze"
+      ? TRIAL_ANALYZE_DAILY_LIMIT
       : scope === "extract"
-      ? EXTRACT_DAILY_LIMIT
-      : CHAT_DAILY_LIMIT;
+      ? TRIAL_EXTRACT_DAILY_LIMIT
+      : TRIAL_CHAT_DAILY_LIMIT
+    : scope === "analyze"
+    ? ANALYZE_DAILY_LIMIT
+    : scope === "extract"
+    ? EXTRACT_DAILY_LIMIT
+    : CHAT_DAILY_LIMIT;
 
   const recent = (minuteRequestTimestamps.get(key) || []).filter(
     (ts) => now - ts < 60_000
@@ -1111,21 +1152,46 @@ function checkAndConsumeUserQuota(
   const daily = dailyQuotaCounts.get(key);
   const currentDailyCount = daily && daily.dateKey === todayKey ? daily.count : 0;
   if (currentDailyCount >= dailyLimit) {
+    const scopeLabelPt =
+      scope === "analyze"
+        ? `${dailyLimit} laudos/dia`
+        : scope === "extract"
+        ? `${dailyLimit} leituras de foto/dia`
+        : `${dailyLimit} mensagens no chat/dia`;
+    const scopeLabelEn =
+      scope === "analyze"
+        ? `${dailyLimit} reports/day`
+        : scope === "extract"
+        ? `${dailyLimit} photo scans/day`
+        : `${dailyLimit} chat messages/day`;
+    const scopeLabelEs =
+      scope === "analyze"
+        ? `${dailyLimit} informes/día`
+        : scope === "extract"
+        ? `${dailyLimit} lecturas de foto/día`
+        : `${dailyLimit} mensajes en el chat/día`;
+
     return {
       ok: false,
       retryAfterSec: 3600,
-      message:
-        lang === "en"
-          ? `Daily usage limit (${dailyLimit} requests) reached for your account. Quota resets tomorrow (UTC).`
+      message: isTrial
+        ? lang === "en"
+          ? `Free trial daily limit reached (${scopeLabelEn}). Your quota resets tomorrow (UTC) and expands automatically once your monthly subscription activates.`
           : lang === "es"
-          ? `Se alcanzó el límite diario (${dailyLimit} solicitudes) de su cuenta. La cuota se restablece mañana (UTC).`
-          : `Limite diário (${dailyLimit} requisições) atingido para sua conta. A cota será renovada amanhã (UTC).`,
+          ? `Límite diario de la prueba gratis alcanzado (${scopeLabelEs}). Tu cuota se renueva mañana (UTC) y se amplía automáticamente al activarse tu suscripción mensual.`
+          : `Limite diário do teste grátis atingido (${scopeLabelPt}). Sua cota renova amanhã (UTC) e é ampliada automaticamente após a ativação da assinatura mensal.`
+        : lang === "en"
+        ? `Daily usage limit (${dailyLimit} requests) reached for your account. Quota resets tomorrow (UTC).`
+        : lang === "es"
+        ? `Se alcanzó el límite diario (${dailyLimit} solicitudes) de su cuenta. La cuota se restablece mañana (UTC).`
+        : `Limite diário (${dailyLimit} requisições) atingido para sua conta. A cota será renovada amanhã (UTC).`,
     };
   }
 
   recent.push(now);
   minuteRequestTimestamps.set(key, recent);
   dailyQuotaCounts.set(key, { dateKey: todayKey, count: currentDailyCount + 1 });
+  persistDailyQuotaStore(todayKey);
 
   // Periodic lightweight cleanup to keep Maps bounded
   if (minuteRequestTimestamps.size > 1000) {
@@ -1458,10 +1524,10 @@ async function requireActiveSubscriptionOrTrial(
           code: "SUBSCRIPTION_EXPIRED",
           error:
             lang === "en"
-              ? "An active card trial or subscription is required to use UltrAI Med AI features."
+              ? "An active 7-day free trial or subscription is required to use UltrAI Med AI features."
               : lang === "es"
-              ? "Se requiere una prueba gratuita o suscripción activa con tarjeta para usar la IA de UltrAI Med."
-              : "É necessário ter uma assinatura ou teste de 3 dias ativo no cartão para utilizar os recursos de IA do UltrAI Med.",
+              ? "Se requiere una prueba gratuita de 7 días o suscripción activa con tarjeta para usar la IA de UltrAI Med."
+              : "É necessário ter uma assinatura ou teste grátis de 7 dias ativo no cartão para utilizar os recursos de IA do UltrAI Med.",
         });
         return;
       }
@@ -1502,10 +1568,10 @@ async function requireActiveSubscriptionOrTrial(
             ? "Perfil no encontrado. Complete su registro en la aplicación."
             : "Perfil não encontrado. Conclua seu cadastro no aplicativo."
           : lang === "en"
-            ? "Your 3-day free trial has expired. Please activate a subscription to continue using AI features."
+            ? "Your 7-day free trial has expired. Please activate a subscription to continue using AI features."
             : lang === "es"
-            ? "Su período de prueba gratuito de 3 días ha expirado. Active una suscripción para seguir usando la IA."
-            : "Seu período de teste grátis de 3 dias expirou. Ative uma assinatura para continuar utilizando os recursos de IA.",
+            ? "Su período de prueba gratuito de 7 días ha expirado. Active una suscripción para seguir usando la IA."
+            : "Seu período de teste grátis de 7 dias expirou. Ative uma assinatura para continuar utilizando os recursos de IA.",
       });
       return;
     }
@@ -2071,7 +2137,6 @@ async function startServer() {
             subscriptionStatus: access.subscriptionStatus,
             daysRemaining: access.daysRemaining,
             eligibleForTrial: false,
-            requiresActivationFee: false,
             cancelAtPeriodEnd: false,
             billingPhase: access.subscriptionStatus === "trial" ? "trial" : "none",
           } satisfies ServerBillingSnapshot);
@@ -2082,7 +2147,6 @@ async function startServer() {
             subscriptionStatus: "expired",
             daysRemaining: 0,
             eligibleForTrial: false,
-            requiresActivationFee: false,
             cancelAtPeriodEnd: false,
             billingPhase: "none",
           } satisfies ServerBillingSnapshot);
@@ -2183,51 +2247,25 @@ async function startServer() {
           return;
         }
 
-        const prices = await ensureStripePricesForRegion(stripe, region);
+        const monthlyPriceId = await ensureStripePricesForRegion(stripe, region);
         const origin = resolveTrustedOrigin(req);
 
         const eligibleForTrial = currentStatus.eligibleForTrial;
-        const requiresActivation = currentStatus.requiresActivationFee;
 
         const planFlow = eligibleForTrial
-          ? "trial3d_month1_then_monthly"
-          : requiresActivation
-          ? "activation_month1_then_monthly"
+          ? "trial7d_flat_monthly"
           : "recurring_monthly";
-        const initialPriceId =
-          eligibleForTrial || requiresActivation
-            ? prices.month1PriceId
-            : prices.monthlyPriceId;
+        const initialPriceId = monthlyPriceId;
 
         const zeroDisplay = formatRegionAmount(region, lang, "zero");
-        const month1Display = formatRegionAmount(region, lang, "month1");
         const monthlyDisplay = formatRegionAmount(region, lang, "monthly");
 
-        const submitMessage = eligibleForTrial
-          ? lang === "en"
-            ? `3 days free today (${zeroDisplay}). At the end of day 3: ${month1Display} (Month 1). Only from Month 2 onward: ${monthlyDisplay}/mo. Cancel anytime.`
-            : lang === "es"
-            ? `3 días gratis hoy (${zeroDisplay}). Al finalizar el 3er día: ${month1Display} (1er mes). Solo desde el 2º mes: ${monthlyDisplay}/mes. Cancela cuando quieras.`
-            : `3 dias grátis hoje (${zeroDisplay}). Ao término do 3º dia: ${month1Display} (1º mês). Somente a partir do 2º mês: ${monthlyDisplay}/mês. Cancele quando quiser.`
-          : requiresActivation
-          ? lang === "en"
-            ? `${month1Display} today for Month 1, and ${monthlyDisplay}/mo only from Month 2 onward. Cancel anytime.`
-            : lang === "es"
-            ? `${month1Display} hoy por el 1er mes, y ${monthlyDisplay}/mes solo desde el 2º mes. Cancela cuando quieras.`
-            : `${month1Display} hoje referente ao 1º mês e ${monthlyDisplay}/mês somente a partir do 2º mês. Cancele quando quiser.`
-          : lang === "en"
-          ? `Monthly subscription ${monthlyDisplay}/mo. Cancel anytime inside the app.`
-          : lang === "es"
-          ? `Suscripción mensual ${monthlyDisplay}/mes. Cancela cuando quieras.`
-          : `Assinatura mensal de ${monthlyDisplay}/mês. Cancele quando quiser pelo aplicativo.`;
-
-        const afterSubmitMessage = eligibleForTrial
-          ? lang === "en"
-            ? `3-day free trial active! ${month1Display} at the end of day 3 (Month 1), then ${monthlyDisplay}/mo from Month 2 onward.`
-            : lang === "es"
-            ? `¡Prueba de 3 días activada! ${month1Display} al finalizar el 3er día (1er mes) y ${monthlyDisplay}/mes desde el 2º mes.`
-            : `Teste grátis de 3 dias ativado! Cobrança de ${month1Display} ao término do 3º dia (1º mês) e ${monthlyDisplay}/mês somente a partir do 2º mês.`
-          : submitMessage;
+        const { submitMessage, afterSubmitMessage } = buildStripeCheckoutMessages({
+          eligibleForTrial,
+          lang,
+          zeroDisplay,
+          monthlyDisplay,
+        });
 
         const sessionBaseParams: Stripe.Checkout.SessionCreateParams = {
           mode: "subscription",
@@ -2242,8 +2280,7 @@ async function startServer() {
               firebaseUid: authUser.uid,
               billingRegion: region,
               planFlow,
-              scheduleConfigured:
-                planFlow === "recurring_monthly" ? "true" : "false",
+              scheduleConfigured: "true",
             },
           },
           custom_text: {
@@ -2285,6 +2322,104 @@ async function startServer() {
         });
       } catch (err) {
         console.error("Erro em /api/billing/create-checkout:", err);
+        const { statusCode, message } = formatFriendlyStripeError(err, lang, "checkout");
+        res.status(statusCode).json({ error: message });
+      }
+    }
+  );
+
+  // Owner-only live preview of Stripe Checkout (no customer binding, no second email needed)
+  const OWNER_PREVIEW_EMAILS = new Set([
+    "paollalira.tech@gmail.com",
+    "contato.ultraimed@gmail.com",
+  ]);
+
+  app.post(
+    "/api/billing/preview-checkout",
+    requireVerifiedFirebaseUser,
+    async (req: Request, res: Response) => {
+      const body = (req.body || {}) as { language?: AppLang; region?: BillingRegion };
+      const lang = getLang(body.language);
+      const region = parseBillingRegion(body.region);
+      const authUser = res.locals.authUser as { uid: string; email?: string };
+      const emailLower = (authUser.email || "").trim().toLowerCase();
+
+      if (!OWNER_PREVIEW_EMAILS.has(emailLower)) {
+        res.status(403).json({
+          error: "Acesso restrito à conta administradora do UltrAI Med.",
+        });
+        return;
+      }
+
+      if (isPublishableStripeKeyConfigured()) {
+        res.status(400).json({ error: getPublishableKeyErrorMessage(lang) });
+        return;
+      }
+
+      const stripe = getStripeClient();
+      if (!stripe) {
+        res.status(503).json({
+          error: "A chave STRIPE_LIVE_SECRET_KEY ainda não está configurada no servidor.",
+        });
+        return;
+      }
+
+      try {
+        const monthlyPriceId = await ensureStripePricesForRegion(stripe, region);
+        const origin = resolveTrustedOrigin(req);
+        const zeroDisplay = formatRegionAmount(region, lang, "zero");
+        const monthlyDisplay = formatRegionAmount(region, lang, "monthly");
+        const { submitMessage, afterSubmitMessage } = buildStripeCheckoutMessages({
+          eligibleForTrial: true,
+          lang,
+          zeroDisplay,
+          monthlyDisplay,
+        });
+
+        const previewParams: Stripe.Checkout.SessionCreateParams = {
+          mode: "subscription",
+          payment_method_collection: "always",
+          allow_promotion_codes: true,
+          locale: lang === "en" ? "en" : lang === "es" ? "es" : "pt-BR",
+          line_items: [{ price: monthlyPriceId, quantity: 1 }],
+          subscription_data: {
+            trial_period_days: TRIAL_PERIOD_DAYS,
+            metadata: {
+              previewOnly: "true",
+              billingRegion: region,
+              planFlow: "trial7d_flat_monthly",
+              scheduleConfigured: "true",
+            },
+          },
+          custom_text: {
+            submit: { message: submitMessage },
+            after_submit: { message: afterSubmitMessage },
+          },
+          success_url: `${origin}/preview-checkout`,
+          cancel_url: `${origin}/preview-checkout`,
+        };
+
+        let session: Stripe.Checkout.Session;
+        try {
+          session = await stripe.checkout.sessions.create({
+            ...previewParams,
+            allowed_payment_method_types: ["card"],
+          });
+        } catch (checkoutErr) {
+          const errMsg =
+            checkoutErr instanceof Error ? checkoutErr.message : String(checkoutErr || "");
+          if (/allowed_payment_method_types|payment_method/i.test(errMsg)) {
+            session = await stripe.checkout.sessions.create(previewParams);
+          } else {
+            throw checkoutErr;
+          }
+        }
+
+        res.json({
+          url: session.url,
+        });
+      } catch (err) {
+        console.error("Erro em /api/billing/preview-checkout:", err);
         const { statusCode, message } = formatFriendlyStripeError(err, lang, "checkout");
         res.status(statusCode).json({ error: message });
       }
@@ -2533,7 +2668,9 @@ async function startServer() {
         }
 
         const uid = (res.locals.authUser as { uid: string }).uid;
-        const quota = checkAndConsumeUserQuota(uid, "analyze", lang);
+        const isTrialAccount =
+          (res.locals.userAccess as CachedUserAccess | undefined)?.subscriptionStatus === "trial";
+        const quota = checkAndConsumeUserQuota(uid, "analyze", lang, isTrialAccount);
         if (!quota.ok) {
           res.setHeader("Retry-After", String(quota.retryAfterSec));
           res.status(429).json({ code: "RATE_LIMIT_EXCEEDED", error: quota.message });
@@ -2552,6 +2689,7 @@ async function startServer() {
           : "Analisar a imagem ecográfica anexada em correlação com o quadro clínico.");
 
       const isBreastExam = exam?.specialty === "BREAST";
+      const isCervicometryExam = exam?.specialty === "CERVICOMETRY";
 
       const systemInstruction =
         lang === "en"
@@ -2559,27 +2697,30 @@ async function startServer() {
 Your goal is to generate a concise, objective, high-precision structured medical report strictly in English, following the EXACT same 4-section formal standard whether receiving an ultrasound image or a confirmed textual finding description.
 
 MANDATORY GUIDELINES:
-1. COMPLETE YET OBJECTIVE REGIONAL FINDINGS: In Section 2 ("findings"), list BOTH any altered findings AND the expected normal anatomical structures of that specialty/region (e.g., Abdomen: liver, gallbladder, bile ducts, pancreas, spleen, kidneys, aorta/IVC; Breast: skin, subcutaneous tissue, fibroglandular parenchyma, retroareolar ducts, and pectoral muscle planes—WITHOUT axillae; Axillae: skin, subcutaneous tissue, axillary fat, and axillary lymph nodes; Cervical/Thyroid: lobes, isthmus, salivary glands, cervical lymph nodes; MSK: key tendons, ligaments, bursae/joint recesses, muscle bellies, cortical bone; Obstetric: vitality/FHR, biometry, placenta, amniotic fluid, cervix; Cervicometry: transvaginal cervical length from internal to external os, internal os morphology/funneling, endocervical canal, amniotic fluid sludge, and relationship to lower uterine segment/presenting part; Soft Tissues: skin, subcutaneous tissue, muscle planes, fascia).
+1. COMPLETE YET OBJECTIVE REGIONAL FINDINGS: In Section 2 ("findings"), list BOTH any altered findings AND the expected normal anatomical structures of that specialty/region (e.g., Abdomen: liver, gallbladder, bile ducts, pancreas, spleen, kidneys, aorta/IVC; Breast: skin, subcutaneous tissue, fibroglandular parenchyma, retroareolar ducts, and pectoral muscle planes—WITHOUT axillae; Axillae: skin, subcutaneous tissue, axillary fat, and axillary lymph nodes; Cervical/Thyroid: lobes, isthmus, salivary glands, cervical lymph nodes; MSK: key tendons, ligaments, bursae/joint recesses, muscle bellies, cortical bone; Obstetric: vitality/FHR, biometry, placenta, amniotic fluid, cervix; Cervicometry: ONLY transvaginal cervical length from internal to external os, internal os morphology/funneling, endocervical canal, and amniotic fluid sludge; Soft Tissues: skin, subcutaneous tissue, muscle planes, fascia).
 2. EXTRA BREVITY WHEN NO SIGNIFICANT FINDINGS ARE PRESENT: When the exam is normal or the input states "No significant findings", keep the entire report direct and telegraphic—use 1 short sentence per normal structure, state a direct normal conclusion in "primaryDiagnosis", leave "differentialDiagnoses" as an empty array [], omit "classificationScore", and omit "technicalLimitations" unless explicitly reported. Do NOT recommend clinical management or immediate conduct.
 3. CONCISE REFERENCES: In Section 4 ("medicalLiterature"), provide ONLY 1 concise reference when normal (or at most 2 when altered), citing recognized guidelines (ACR, AIUM, CBR, EAU, ISUOG, ESSR) or established ultrasound textbooks (Chammas & Cerri for abdomen/Doppler/general; Nicolas Sans & Franck Lapègue 3rd ed. 2021 for MSK; Luiz Antônio Bailão for gynecology) with year and a single concise sentence (max ~18 words) in "summaryOfEvidence".
-4. BREAST VS. AXILLAE SEPARATION: Breast ultrasound (BREAST) and Axillary ultrasound (AXILLAE) are separate exams. In a Breast exam, NEVER include axillary evaluation, axillary recesses, or axillary lymph nodes in "protocolName", "findings", or "primaryDiagnosis".`
+4. BREAST VS. AXILLAE SEPARATION: Breast ultrasound (BREAST) and Axillary ultrasound (AXILLAE) are separate exams. In a Breast exam, NEVER include axillary evaluation, axillary recesses, or axillary lymph nodes in "protocolName", "findings", or "primaryDiagnosis".
+5. CERVICOMETRY EXCLUSIVITY: A Cervicometry exam (CERVICOMETRY) evaluates EXCLUSIVELY the cervix transvaginally (linear cervical length from internal to external os, internal os morphology/funneling, endocervical canal, and sludge). NEVER evaluate or mention the uterus/uterine body, myometrium, endometrium, adnexa/ovaries, placenta, amniotic fluid, or fetal biometry in "findings" or "primaryDiagnosis".`
           : lang === "es"
           ? `Eres UltrAI Med, un médico radiólogo especialista sénior en Ultrasonografía Diagnóstica (USG).
 Tu objetivo es generar un informe médico estructurado conciso, objetivo y de alta precisión estrictamente en español, siguiendo EXACTAMENTE el mismo estándar formal de 4 secciones tanto al recibir una imagen ecográfica como al recibir una descripción textual confirmada.
 
 DIRECTRICES OBLIGATORIAS:
-1. HALLAZGOS REGIONALES COMPLETOS Y OBJETIVOS: En la Sección 2 ("findings"), describe TANTO los hallazgos alterados COMO las demás estructuras anatómicas normales esperadas de esa especialidad/región (p. ej., Abdomen: hígado, vesícula, vías biliares, páncreas, bazo, riñones, aorta/VCI; Mamas: piel, tejido subcutáneo, parénquima fibroglandular, conductos retroareolares y planos musculares pectorales — SIN axilas; Axilas: piel, tejido subcutáneo, grasa axilar y ganglios axilares; Cervical/Tiroides: lóbulos, istmo, glándulas salivales, ganglios cervicales; Musculoesquelético: tendones, ligamentos, bursas/recesos, planos musculares, cortical ósea; Obstétrico: vitalidad/FCF, biometría, placenta, líquido amniótico, cérvix; Cervicometría: longitud cervical transvaginal entre orificio interno y externo, morfología del orificio interno/embudización, canal endocervical, sludge y segmento uterino inferior; Partes Blandas: piel, tejido subcutáneo, planos musculares y fascia).
+1. HALLAZGOS REGIONALES COMPLETOS Y OBJETIVOS: En la Sección 2 ("findings"), describe TANTO los hallazgos alterados COMO las demás estructuras anatómicas normales esperadas de esa especialidad/región (p. ej., Abdomen: hígado, vesícula, vías biliares, páncreas, bazo, riñones, aorta/VCI; Mamas: piel, tejido subcutáneo, parénquima fibroglandular, conductos retroareolares y planos musculares pectorales — SIN axilas; Axilas: piel, tejido subcutáneo, grasa axilar y ganglios axilares; Cervical/Tiroides: lóbulos, istmo, glándulas salivales, ganglios cervicales; Musculoesquelético: tendones, ligamentos, bursas/recesos, planos musculares, cortical ósea; Obstétrico: vitalidad/FCF, biometría, placenta, líquido amniótico, cérvix; Cervicometría: SOLO longitud cervical transvaginal entre orificio interno y externo, morfología del orificio interno/embudización, canal endocervical y sludge; Partes Blandas: piel, tejido subcutáneo, planos musculares y fascia).
 2. MÁXIMA OBJETIVIDAD SIN HALLAZGOS SIGNIFICATIVOS: Cuando el estudio sea normal o indique "Sin hallazgos significativos", redacta un informe directo y telegráfico: 1 frase corta por estructura normal, conclusión directa de normalidad en "primaryDiagnosis", "differentialDiagnoses" vacío ([]), sin "classificationScore" y sin "technicalLimitations" salvo indicación expresa. NO incluyas conducta clínica inmediata.
 3. REFERENCIAS CONCISAS: En la Sección 4 ("medicalLiterature"), incluye SOLO 1 referencia concisa en estudios normales (o máximo 2 si hay alteraciones), citando guías reconocidas (ACR, AIUM, CBR, EAU, ISUOG, ESSR) o tratados clásicos de ecografía (Chammas & Cerri para abdomen/Doppler/general; Nicolas Sans & Franck Lapègue 3ª ed. 2021 para musculoesquelético; Luiz Antônio Bailão para ginecología), año y una sola frase breve (máximo ~18 palabras) en "summaryOfEvidence".
-4. SEPARACIÓN ENTRE MAMAS Y AXILAS: La ecografía mamaria (BREAST) y la ecografía axilar (AXILLAE) son estudios separados. En un estudio de Mamas, NUNCA incluyas evaluación axilar ni ganglios axilares en "protocolName", "findings" ni "primaryDiagnosis".`
+4. SEPARACIÓN ENTRE MAMAS Y AXILAS: La ecografía mamaria (BREAST) y la ecografía axilar (AXILLAE) son estudios separados. En un estudio de Mamas, NUNCA incluyas evaluación axilar ni ganglios axilares en "protocolName", "findings" ni "primaryDiagnosis".
+5. ENFOQUE EXCLUSIVO DE LA CERVICOMETRÍA: La Cervicometría (CERVICOMETRY) evalúa EXCLUSIVAMENTE el cérvix por vía transvaginal (longitud lineal del canal cervical entre orificio interno y externo, morfología del orificio interno/embudización, canal endocervical y sludge). NUNCA describas ni menciones el útero/cuerpo uterino, miometrio, endometrio, anexos/ovarios, placenta, líquido amniótico ni biometría fetal en "findings" ni en "primaryDiagnosis".`
           : `Você é o UltrAI Med, um médico radiologista especialista sênior em Ultrassonografia Diagnóstica (USG).
 Seu objetivo é gerar um laudo médico estruturado enxuto, objetivo e de alta precisão em português do Brasil, seguindo EXATAMENTE o mesmo padrão formal de 4 seções tanto quando recebe uma imagem ecográfica quanto quando recebe a descrição textual de um achado.
 
 DIRETRIZES OBRIGATÓRIAS:
-1. ACHADOS REGIONAIS COMPLETOS E OBJETIVOS: Na Seção 2 ("findings"), inclua TANTO eventuais alterações informadas/observadas QUANTO as demais estruturas anatômicas normais esperadas para a especialidade/região (ex.: Abdome: Fígado, Vesícula Biliar, Vias Biliares, Pâncreas, Baço, Rins, Aorta/VCI; Mamas: pele, tecido celular subcutâneo, parênquima fibroglandular, ductos retroareolares e planos musculares peitorais — SEM axilas; Axilas: pele, subcutâneo, gordura axilar e linfonodos axilares; Cervical/Tireoide: lobos, istmo, glândulas salivares (parótidas e submandibulares), linfonodos cervicais; Músculo-Esquelético: tendões principais, ligamentos, bursas/recessos, ventres musculares e cortical óssea; Obstétrico: vitalidade/FCF, biometria, placenta, líquido amniótico e colo uterino; Cervicometria: comprimento linear do colo uterino por via transvaginal entre orifício interno e externo, morfologia do orifício interno/afunilamento, canal endocervical, pesquisa de sludge e relação com o segmento uterino inferior; Partes Moles: pele, subcutâneo, fáscia e planos musculares).
+1. ACHADOS REGIONAIS COMPLETOS E OBJETIVOS: Na Seção 2 ("findings"), inclua TANTO eventuais alterações informadas/observadas QUANTO as demais estruturas anatômicas normais esperadas para a especialidade/região (ex.: Abdome: Fígado, Vesícula Biliar, Vias Biliares, Pâncreas, Baço, Rins, Aorta/VCI; Mamas: pele, tecido celular subcutâneo, parênquima fibroglandular, ductos retroareolares e planos musculares peitorais — SEM axilas; Axilas: pele, subcutâneo, gordura axilar e linfonodos axilares; Cervical/Tireoide: lobos, istmo, glândulas salivares (parótidas e submandibulares), linfonodos cervicais; Músculo-Esquelético: tendões principais, ligamentos, bursas/recessos, ventres musculares e cortical óssea; Obstétrico: vitalidade/FCF, biometria, placenta, líquido amniótico e colo uterino; Cervicometria: APENAS comprimento linear do colo uterino por via transvaginal entre orifício interno e externo, morfologia do orifício interno/afunilamento, canal endocervical e pesquisa de sludge; Partes Moles: pele, subcutâneo, fáscia e planos musculares).
 2. OBJETIVIDADE MÁXIMA QUANDO NÃO HOUVER ACHADOS SIGNIFICATIVOS: Quando o exame for normal ou o texto indicar "Sem achados significativos", seja telegráfico e direto: use apenas 1 frase curta por estrutura normal (sem prolixidade), conclua de forma objetiva em "primaryDiagnosis" (ex.: "Exame ultrassonográfico dentro dos limites da normalidade."), deixe "differentialDiagnoses" como array vazio [], omita "classificationScore" e omita "technicalLimitations" se não houver limitações. NÃO inclua seção ou texto de conduta clínica imediata.
 3. REFERÊNCIAS CONCISAS: Na Seção 4 ("medicalLiterature"), traga APENAS 1 referência concisa em exames normais (ou no máximo 2 quando houver alterações/escores como TI-RADS/BI-RADS), citando diretrizes reconhecidas (ACR, AIUM, CBR, EAU, ISUOG, ESSR) ou tratados clássicos de ultrassonografia (Chammas & Cerri para abdome/Doppler/geral; Nicolas Sans & Franck Lapègue 3ª ed. 2021 para musculoesquelético; Luiz Antônio Bailão para ginecologia), ano e uma única frase curta (máximo ~18 palavras) em "summaryOfEvidence".
-4. SEPARAÇÃO ENTRE MAMAS E AXILAS: O exame de Mamas (BREAST) e o exame de Axilas (AXILLAE) são feitos separadamente. No laudo de exame mamário, NUNCA inclua avaliação das axilas ou linfonodos axilares em "protocolName", "findings" ou "primaryDiagnosis".`;
+4. SEPARAÇÃO ENTRE MAMAS E AXILAS: O exame de Mamas (BREAST) e o exame de Axilas (AXILLAE) são feitos separadamente. No laudo de exame mamário, NUNCA inclua avaliação das axilas ou linfonodos axilares em "protocolName", "findings" ou "primaryDiagnosis".
+5. FOCO EXCLUSIVO DA CERVICOMETRIA: O exame de Cervicometria (CERVICOMETRY) avalia EXCLUSIVAMENTE o colo uterino por via transvaginal (comprimento linear entre orifício interno e externo, morfologia do orifício interno/afunilamento, canal endocervical e pesquisa de sludge). NUNCA descreva nem mencione útero/corpo uterino, miométrio, endométrio, anexos/ovários, placenta, líquido amniótico ou biometria fetal em "findings" ou "primaryDiagnosis".`;
 
       const viewerMeasurementsText = formatViewerMeasurements(
         exam?.viewerMeasurements
@@ -2591,6 +2732,14 @@ DIRETRIZES OBRIGATÓRIAS:
           : lang === "es"
           ? "\nIMPORTANTE: Este es exclusivamente un estudio de Mamas. NO incluya axilas ni ganglios axilares."
           : "\nIMPORTANTE: Este exame é exclusivamente de Mamas. NÃO inclua avaliação de axilas nem linfonodos axilares."
+        : "";
+
+      const cervicometryFocusNote = isCervicometryExam
+        ? lang === "en"
+          ? "\nIMPORTANT: This is strictly a Cervicometry exam. Evaluate ONLY the cervix (cervical length, internal os/funneling, endocervical canal, sludge). Do NOT describe the uterus/uterine body, myometrium, endometrium, ovaries/adnexa, placenta, or fetal biometry."
+          : lang === "es"
+          ? "\nIMPORTANTE: Este es exclusivamente un estudio de Cervicometría. Evalúe ÚNICAMENTE el cérvix (longitud cervical, orificio interno/embudización, canal endocervical, sludge). NO describa el útero/cuerpo uterino, miometrio, endometrio, ovarios/anexos, placenta ni biometría fetal."
+          : "\nIMPORTANTE: Este exame é exclusivamente de Cervicometria. Avalie APENAS o colo uterino (comprimento cervical, orifício interno/afunilamento, canal endocervical e pesquisa de sludge). NÃO fale sobre o útero/corpo uterino, miométrio, endométrio, anexos/ovários, placenta ou biometria fetal."
         : "";
 
       const measurementsMandatoryNote = viewerMeasurementsText
@@ -2612,7 +2761,7 @@ DIRETRIZES OBRIGATÓRIAS:
 ${contextText}
 
 FINDINGS / RADIOLOGIST REQUEST:
-${findingDescription}${breastSeparationNote}${measurementsMandatoryNote}
+${findingDescription}${breastSeparationNote}${cervicometryFocusNote}${measurementsMandatoryNote}
 
 Generate the concise 4-section structured report in JSON matching the specified schema. Include both altered findings (if any) and normal regional structures in "findings". All descriptive fields MUST be in English.`
           : lang === "es"
@@ -2625,7 +2774,7 @@ Generate the concise 4-section structured report in JSON matching the specified 
 ${contextText}
 
 HALLAZGOS / SOLICITUD DEL MÉDICO:
-${findingDescription}${breastSeparationNote}${measurementsMandatoryNote}
+${findingDescription}${breastSeparationNote}${cervicometryFocusNote}${measurementsMandatoryNote}
 
 Genere el informe estructurado conciso de 4 secciones en JSON según el esquema especificado. Incluya tanto los hallazgos alterados (si los hay) como las estructuras regionales normales en "findings". Todos los campos descriptivos DEBEN estar en español.`
           : `MODO DE ENTRADA: ${
@@ -2637,7 +2786,7 @@ Genere el informe estructurado conciso de 4 secciones en JSON según el esquema 
 ${contextText}
 
 ACHADOS / SOLICITAÇÃO DO RADIOLOGISTA:
-${findingDescription}${breastSeparationNote}${measurementsMandatoryNote}
+${findingDescription}${breastSeparationNote}${cervicometryFocusNote}${measurementsMandatoryNote}
 
 Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o schema especificado, incluindo eventuais achados alterados e as demais estruturas normais da região em "findings".`;
 
@@ -2759,6 +2908,7 @@ Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o sche
     "CERVICOMETRY",
     "VASCULAR_DOPPLER",
     "SOFT_TISSUES",
+    "OCULAR",
     "MSK_WRIST",
     "MSK_HAND",
     "MSK_FOOT",
@@ -2818,7 +2968,9 @@ Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o sche
         }
 
         const uid = (res.locals.authUser as { uid: string }).uid;
-        const quota = checkAndConsumeUserQuota(uid, "extract", lang);
+        const isTrialAccount =
+          (res.locals.userAccess as CachedUserAccess | undefined)?.subscriptionStatus === "trial";
+        const quota = checkAndConsumeUserQuota(uid, "extract", lang, isTrialAccount);
         if (!quota.ok) {
           res.setHeader("Retry-After", String(quota.retryAfterSec));
           res.status(429).json({ code: "RATE_LIMIT_EXCEEDED", error: quota.message });
@@ -2841,8 +2993,8 @@ RULES:
 3. patientBirthDate: Extract the patient's date of birth if visible on the monitor header (labeled DOB / DN / D.N. / Nasc / Birth, OR a clearly older date printed next to the patient's name/sex/age that is distinct from the exam date). Format strictly as DD/MM/YYYY. Return "" if absent or ambiguous.
 4. patientAge: Integer age in years if printed on the monitor (e.g., "42Y", "042Y", "35a", "58 anos", "35Y 4M"). Return 0 if absent or unclear.
 5. patientGender: Return "M" or "F" if printed on the monitor header (M/F, Male/Female, Masc/Fem, Masculino/Feminino). Otherwise return "".
-6. specialty: Return ONE exact code from this list if clearly identifiable from the monitor exam preset/label (e.g., ABD/Abdome -> ABDOMEN, GIN/Pelv/TV -> PELVIC_GYN, Cervicometria/Cervix/Colo -> CERVICOMETRY, OB/Obst/Morf -> OBSTETRIC_SECOND_TRIMESTER or OBSTETRIC_INITIAL/THIRD, Tir/Thyroid -> THYROID, Mama/Breast -> BREAST, Rim/Renal/Urin -> URINARY_KIDNEYS, Vasc/Doppler/Carot -> VASCULAR_DOPPLER, Partes Moles/Parede -> SOFT_TISSUES, Ombro -> MSK_SHOULDER, Joelho -> MSK_KNEE, etc.) OR unmistakable sonographic anatomy, otherwise "":
-   ABDOMEN, CERVICAL, THYROID, BREAST, AXILLAE, URINARY_KIDNEYS, POCUS_FAST, PELVIC_GYN, OBSTETRIC_INITIAL, OBSTETRIC_SECOND_TRIMESTER, OBSTETRIC_THIRD_TRIMESTER, CERVICOMETRY, VASCULAR_DOPPLER, SOFT_TISSUES, MSK_SHOULDER, MSK_ARM, MSK_ELBOW, MSK_FOREARM, MSK_WRIST, MSK_HAND, MSK_HIP, MSK_THIGH, MSK_KNEE, MSK_LEG, MSK_ANKLE, MSK_FOOT
+6. specialty: Return ONE exact code from this list if clearly identifiable from the monitor exam preset/label (e.g., ABD/Abdome -> ABDOMEN, GIN/Pelv/TV -> PELVIC_GYN, Cervicometria/Cervix/Colo -> CERVICOMETRY, OB/Obst/Morf -> OBSTETRIC_SECOND_TRIMESTER or OBSTETRIC_INITIAL/THIRD, Tir/Thyroid -> THYROID, Mama/Breast -> BREAST, Rim/Renal/Urin -> URINARY_KIDNEYS, Vasc/Doppler/Carot -> VASCULAR_DOPPLER, Partes Moles/Parede -> SOFT_TISSUES, Olho/Ocular/Órbita/Globo -> OCULAR, Ombro -> MSK_SHOULDER, Joelho -> MSK_KNEE, etc.) OR unmistakable sonographic anatomy, otherwise "":
+   ABDOMEN, CERVICAL, THYROID, BREAST, AXILLAE, URINARY_KIDNEYS, POCUS_FAST, PELVIC_GYN, OBSTETRIC_INITIAL, OBSTETRIC_SECOND_TRIMESTER, OBSTETRIC_THIRD_TRIMESTER, CERVICOMETRY, VASCULAR_DOPPLER, SOFT_TISSUES, OCULAR, MSK_SHOULDER, MSK_ARM, MSK_ELBOW, MSK_FOREARM, MSK_WRIST, MSK_HAND, MSK_HIP, MSK_THIGH, MSK_KNEE, MSK_LEG, MSK_ANKLE, MSK_FOOT
 7. transducer: Return ONE exact code ("CONVEX", "LINEAR", "SECTOR", "ENDOCAVITARY") if clearly identifiable from probe label (e.g., C1-5/4C/C5-1/C5-2/SC6-1 -> CONVEX; L12-3/11L/12L/L14-5/ML6-15 -> LINEAR; EV9-4/IC5-9/RIC/V11-3/E8C -> ENDOCAVITARY; P4-2/S5-1/3Sc/M5Sc -> SECTOR) or unmistakable acoustic sector geometry, otherwise "".
 8. measurements: Array of caliper or biometry measurements printed on the ultrasound screen (e.g., {"label": "D1", "value": "4.2 cm"}, {"label": "BPD", "value": "52.3 mm"}, {"label": "Vol", "value": "14.5 mL"}). Ignore machine technical settings like MI, TIS, TIB, FPS, Freq (MHz), Depth (D 15cm), Gain (Gn), DR, or timestamps. Max 12 items. Return [] if none are visible.
 9. imageFindings: Write a concise, objective preliminary clinical description STRICTLY in ${findingsLangLabel} (1 to 3 short sentences, plain medical prose without markdown or bullet points) of what is actually visible in the ultrasound image (visualized organ/structure, echotexture/contours, focal lesions, cysts, calculi, wall thickening, fluid, dilation, Doppler flow, or normal sonographic appearance of the captured plane, incorporating any on-screen caliper measurements). This text will be reviewed and edited by the physician before generating the final report. If the image is not a readable ultrasound scan, return "".`;
@@ -3154,7 +3306,9 @@ RULES:
         }
 
         const uid = (res.locals.authUser as { uid: string }).uid;
-        const quota = checkAndConsumeUserQuota(uid, "chat", lang);
+        const isTrialAccount =
+          (res.locals.userAccess as CachedUserAccess | undefined)?.subscriptionStatus === "trial";
+        const quota = checkAndConsumeUserQuota(uid, "chat", lang, isTrialAccount);
         if (!quota.ok) {
           res.setHeader("Retry-After", String(quota.retryAfterSec));
           res.status(429).json({ code: "RATE_LIMIT_EXCEEDED", error: quota.message });
@@ -3314,6 +3468,210 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
       );
       res.status(statusCode).json({ error: message });
     }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Async Reels MP4 Render Job API (imune a timeouts de proxy/Cloud Run!)
+  // POST /api/reels/render-jobs              -> inicia render em background (<100ms)
+  // GET  /api/reels/render-jobs/:id          -> consulta progresso em tempo real
+  // GET  /api/reels/render-jobs/:id/download -> faz streaming do MP4 pronto
+  // ---------------------------------------------------------------------------
+  interface ReelsRenderJob {
+    id: string;
+    status: "rendering" | "done" | "error";
+    stage: string;
+    error?: string;
+    filePath?: string;
+    createdAt: number;
+  }
+
+  const reelsJobsDir = path.join(os.tmpdir(), "ultrai-reels-jobs");
+  fs.mkdirSync(reelsJobsDir, { recursive: true });
+  const reelsRenderJobs = new Map<string, ReelsRenderJob>();
+
+  const saveReelsJobMeta = (job: ReelsRenderJob) => {
+    reelsRenderJobs.set(job.id, job);
+    try {
+      fs.writeFileSync(
+        path.join(reelsJobsDir, `${job.id}.json`),
+        JSON.stringify(job),
+        "utf-8"
+      );
+    } catch {
+      // ignore disk meta write errors
+    }
+  };
+
+  const loadReelsJobMeta = (jobId: string): ReelsRenderJob | null => {
+    const safeId = jobId.replace(/[^a-zA-Z0-9-]/g, "");
+    if (!safeId) return null;
+    const inMem = reelsRenderJobs.get(safeId);
+    if (inMem) return inMem;
+    const metaPath = path.join(reelsJobsDir, `${safeId}.json`);
+    if (!fs.existsSync(metaPath)) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(metaPath, "utf-8")) as ReelsRenderJob;
+      reelsRenderJobs.set(safeId, parsed);
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+
+  const pruneOldReelsJobs = () => {
+    const cutoff = Date.now() - 20 * 60 * 1000;
+    for (const [id, job] of reelsRenderJobs.entries()) {
+      if (job.createdAt < cutoff) {
+        if (job.filePath && fs.existsSync(job.filePath)) {
+          try {
+            fs.unlinkSync(job.filePath);
+          } catch {
+            // ignore cleanup errors
+          }
+        }
+        try {
+          fs.unlinkSync(path.join(reelsJobsDir, `${id}.json`));
+        } catch {
+          // ignore cleanup errors
+        }
+        reelsRenderJobs.delete(id);
+      }
+    }
+  };
+
+  app.post("/api/reels/render-jobs", (req: Request, res: Response) => {
+    pruneOldReelsJobs();
+
+    const apiKey = resolveConfiguredGeminiKey();
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          "Chave da IA não configurada no servidor. Verifique GEMINI_API_KEY em Settings > Secrets.",
+      });
+      return;
+    }
+
+    const body = req.body as {
+      slides?: unknown;
+      scripts?: unknown;
+      voiceName?: unknown;
+      includeCaptions?: unknown;
+      includeMusic?: unknown;
+      includeDoctorIntro?: unknown;
+    };
+
+    if (!Array.isArray(body.slides) || body.slides.length < 8) {
+      res.status(400).json({ error: "Envie as 8 telas capturadas do aplicativo para gerar o vídeo." });
+      return;
+    }
+
+    if (!Array.isArray(body.scripts) || body.scripts.length !== 6) {
+      res.status(400).json({ error: "Envie os 6 blocos de narração do roteiro." });
+      return;
+    }
+
+    const slidesBase64 = body.slides
+      .filter((item): item is string => typeof item === "string" && item.length > 100)
+      .slice(0, 8);
+    const scripts = body.scripts.map((item) => (typeof item === "string" ? item.trim() : ""));
+    const voiceName = typeof body.voiceName === "string" ? body.voiceName : "Zephyr";
+    const includeCaptions = body.includeCaptions === true;
+    const includeMusic = body.includeMusic !== false;
+    const includeDoctorIntro = body.includeDoctorIntro !== false;
+
+    const jobId = crypto.randomUUID();
+    const job: ReelsRenderJob = {
+      id: jobId,
+      status: "rendering",
+      stage: "Iniciando geração da voz de IA em português...",
+      createdAt: Date.now(),
+    };
+    saveReelsJobMeta(job);
+
+    const staticCoverPath = path.join(__dirname, "public", "assets", "reels", "print-4-capa.jpg");
+    const doctorIntroPath = path.join(
+      __dirname,
+      "public",
+      "assets",
+      "reels",
+      "opening-doctor-hook.jpg"
+    );
+    const appIconPath = path.join(__dirname, "public", "assets", "ultrai-med-icon.jfif");
+
+    void (async () => {
+      try {
+        const mp4Buffer = await renderReelsMp4Video({
+          apiKey,
+          slidesBase64,
+          scripts,
+          voiceName,
+          includeCaptions,
+          includeMusic,
+          includeDoctorIntro,
+          staticCoverPath,
+          doctorIntroPath,
+          appIconPath,
+          onProgress: (stage) => {
+            job.stage = stage;
+            saveReelsJobMeta(job);
+          },
+        });
+        const outFile = path.join(reelsJobsDir, `${jobId}.mp4`);
+        fs.writeFileSync(outFile, mp4Buffer);
+        job.filePath = outFile;
+        job.stage = "Vídeo MP4 pronto!";
+        job.status = "done";
+        saveReelsJobMeta(job);
+      } catch (err: unknown) {
+        console.error("Erro no job /api/reels/render-jobs:", err);
+        const { message } = formatFriendlyGeminiError(err, "pt");
+        job.status = "error";
+        job.error = message;
+        saveReelsJobMeta(job);
+      }
+    })();
+
+    res.status(202).json({
+      jobId,
+      status: job.status,
+      stage: job.stage,
+    });
+  });
+
+  app.get("/api/reels/render-jobs/:jobId", (req: Request, res: Response) => {
+    const jobId = String(req.params.jobId || "");
+    const job = loadReelsJobMeta(jobId);
+    if (!job) {
+      res.status(404).json({ error: "Renderização não encontrada ou expirada. Gere novamente." });
+      return;
+    }
+    res.json({
+      jobId: job.id,
+      status: job.status,
+      stage: job.stage,
+      error: job.error,
+      downloadUrl: job.status === "done" ? `/api/reels/render-jobs/${job.id}/download` : undefined,
+    });
+  });
+
+  app.get("/api/reels/render-jobs/:jobId/download", (req: Request, res: Response) => {
+    const jobId = String(req.params.jobId || "");
+    const job = loadReelsJobMeta(jobId);
+    if (!job || job.status !== "done" || !job.filePath || !fs.existsSync(job.filePath)) {
+      res.status(404).json({ error: "Vídeo expirado ou ainda em processamento." });
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    if (req.query.download === "1") {
+      res.setHeader("Content-Disposition", 'attachment; filename="ultrai-med-reels.mp4"');
+    } else {
+      res.setHeader("Content-Disposition", 'inline; filename="ultrai-med-reels.mp4"');
+    }
+    res.sendFile(job.filePath, {
+      headers: {
+        "Content-Type": "video/mp4",
+      },
+    });
   });
 
   // Vite middleware para desenvolvimento, ou arquivos estáticos em produção

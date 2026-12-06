@@ -13,6 +13,7 @@ export type UltrasoundSpecialty =
   | 'CERVICOMETRY'                // Cervicometria (Medida do Colo Uterino)
   | 'VASCULAR_DOPPLER'            // Doppler Vascular
   | 'SOFT_TISSUES'                // Partes Moles
+  | 'OCULAR'                      // Olhos (Globo Ocular e Órbita)
   | 'MSK_WRIST'                   // Músculo-Esquelético - Punho
   | 'MSK_HAND'                    // Músculo-Esquelético - Mão
   | 'MSK_FOOT'                    // Músculo-Esquelético - Pé

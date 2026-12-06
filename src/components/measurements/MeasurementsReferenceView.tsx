@@ -29,12 +29,20 @@ import {
   ReferenceMeasurement,
 } from '../../data/usgReferenceMeasurements';
 
-export const MeasurementsReferenceView: React.FC = () => {
+interface MeasurementsReferenceViewProps {
+  initialGroup?: ReferenceGroup;
+  initialCalculatorId?: string | null;
+}
+
+export const MeasurementsReferenceView: React.FC<MeasurementsReferenceViewProps> = ({
+  initialGroup = 'fetal',
+  initialCalculatorId = null,
+}) => {
   const { lang } = useLanguage();
   const tr = (pt: string, en: string, es: string) =>
     lang === 'en' ? en : lang === 'es' ? es : pt;
 
-  const [selectedGroup, setSelectedGroup] = useState<ReferenceGroup>('fetal');
+  const [selectedGroup, setSelectedGroup] = useState<ReferenceGroup>(initialGroup);
   const [selectedTrimester, setSelectedTrimester] = useState<FetalTrimester | 'all'>('first');
   const [selectedAgeBand, setSelectedAgeBand] = useState<PediatricAgeBandId>('child4to6y');
   const [selectedPedOrgan, setSelectedPedOrgan] = useState<string>('all');
@@ -42,7 +50,7 @@ export const MeasurementsReferenceView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [expandedTableId, setExpandedTableId] = useState<string | null>(null);
   const [activeCheckerId, setActiveCheckerId] = useState<string | null>(null);
-  const [activeCalculatorId, setActiveCalculatorId] = useState<string | null>(null);
+  const [activeCalculatorId, setActiveCalculatorId] = useState<string | null>(initialCalculatorId);
   const [testValue, setTestValue] = useState<string>('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 

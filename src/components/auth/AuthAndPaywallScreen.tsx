@@ -649,14 +649,14 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                     )
                   : viewMode === 'verify_email'
                     ? tr(
-                        'Etapa de segurança para liberar seus 3 dias grátis e proteger seu acesso.',
-                        'Security step to unlock your 3-day free trial and protect your account.',
-                        'Paso de seguridad para activar sus 3 días gratis y proteger su cuenta.'
+                        'Etapa de segurança para liberar seus 7 dias grátis e proteger seu acesso.',
+                        'Security step to unlock your 7-day free trial and protect your account.',
+                        'Paso de seguridad para activar sus 7 días gratis y proteger su cuenta.'
                       )
                     : tr(
-                        'Teste completo por 3 dias grátis para médicos e acadêmicos de medicina.',
-                        '3-day free trial included for physicians and medical students.',
-                        'Prueba completa de 3 días gratis para médicos y estudiantes de medicina.'
+                        'Teste por 7 dias grátis para médicos e acadêmicos de medicina.',
+                        '7-day free trial included for physicians and medical students.',
+                        'Prueba de 7 días gratis para médicos y estudiantes de medicina.'
                       )}
               </p>
 
@@ -691,7 +691,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
-                    {tr('3 Dias Grátis', '3 Days Free', '3 Días Gratis')}
+                    {tr('7 Dias Grátis', '7 Days Free', '7 Días Gratis')}
                   </button>
                 </div>
               )}
@@ -838,7 +838,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
               </form>
             )}
 
-            {/* VIEW 2: REGISTER (3 DAYS FREE) */}
+            {/* VIEW 2: REGISTER (7 DAYS FREE) */}
             {viewMode === 'register' && (
               <form onSubmit={handleRegisterSubmit} className="p-6 space-y-3.5">
                 <div className="p-3 rounded-xl bg-teal-50/80 dark:bg-teal-950/40 border border-teal-200/80 dark:border-teal-800/60 flex items-center gap-2.5 text-xs text-teal-900 dark:text-cyan-200">
@@ -846,14 +846,14 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                   <span>
                     {regIsStudent
                       ? tr(
-                          'Ganhe 3 dias grátis completos. Seus documentos identificarão seu perfil como Acadêmico(a) de Medicina.',
-                          'Enjoy 3 full days free. Your reports will display Medical Student status.',
-                          'Disfruta de 3 días gratis completos. Tus documentos mostrarán tu perfil como Estudiante de Medicina.'
+                          'Ganhe 7 dias grátis completos. Seus documentos identificarão seu perfil como Acadêmico(a) de Medicina.',
+                          'Enjoy 7 days free. Your reports will display Medical Student status.',
+                          'Disfruta de 7 días gratis completos. Tus documentos mostrarán tu perfil como Estudiante de Medicina.'
                         )
                       : tr(
-                          'Ganhe 3 dias grátis completos. Seu nome e registro profissional assinam automaticamente seus laudos.',
-                          'Enjoy 3 full days free. Your name & medical license automatically sign your reports.',
-                          'Disfruta de 3 días gratis completos. Tu nombre y registro profesional firman automáticamente tus informes.'
+                          'Ganhe 7 dias grátis completos. Seu nome e registro profissional assinam automaticamente seus laudos.',
+                          'Enjoy 7 days free. Your name & medical license automatically sign your reports.',
+                          'Disfruta de 7 días gratis completos. Tu nombre y registro profesional firman automáticamente tus informes.'
                         )}
                   </span>
                 </div>
@@ -1032,9 +1032,9 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                       <Sparkles className="w-4 h-4 text-cyan-300" />
                       <span>
                         {tr(
-                          'Começar 3 Dias Grátis',
-                          'Start 3-Day Free Trial',
-                          'Comenzar 3 Días Gratis'
+                          'Começar 7 Dias Grátis',
+                          'Start 7-Day Free Trial',
+                          'Comenzar 7 Días Gratis'
                         )}
                       </span>
                     </>
@@ -1140,9 +1140,9 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
               <form onSubmit={handleCompleteProfileSubmit} className="p-6 space-y-3.5">
                 <div className="p-3 rounded-xl bg-teal-50/80 dark:bg-teal-950/40 border border-teal-200/80 dark:border-teal-800/60 text-xs text-teal-900 dark:text-cyan-200">
                   {tr(
-                    'E-mail verificado! Confirme seu nome e registro profissional para criar seu perfil e liberar os 3 dias grátis.',
-                    'Email verified! Confirm your name and medical license details to unlock your 3-day free trial.',
-                    '¡Correo verificado! Confirme su nombre y datos profesionales para activar sus 3 días gratis.'
+                    'E-mail verificado! Confirme seu nome e registro profissional para criar seu perfil e liberar os 7 dias grátis.',
+                    'Email verified! Confirm your name and medical license details to unlock your 7-day free trial.',
+                    '¡Correo verificado! Confirme su nombre y datos profesionales para activar sus 7 días gratis.'
                   )}
                 </div>
 
@@ -1282,8 +1282,11 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
 
                 {existingSession ? (() => {
                   const activePricing = getRegionPricingDisplay(effectiveRegion, lang);
-                  const activeMonth1 = existingSession.month1Display || activePricing.month1Display;
+                  const activeMonth1 = existingSession.month1Display || activePricing.monthlyDisplay;
                   const activeMonthly = existingSession.monthlyDisplay || activePricing.monthlyDisplay;
+                  const isLegacyStepPlan =
+                    Boolean(existingSession.month1Display && existingSession.monthlyDisplay) &&
+                    existingSession.month1Display !== existingSession.monthlyDisplay;
 
                   return (
                   /* SUBSCRIPTION ACTIVE / TRIALING: MANAGE OR CANCEL VIA STRIPE PORTAL */
@@ -1292,8 +1295,8 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-bold uppercase tracking-wide text-teal-800 dark:text-cyan-300">
                           {existingSession.subscriptionStatus === 'trial'
-                            ? tr('Período Grátis Ativo', 'Free Trial Active', 'Período Gratis Activo')
-                            : existingSession.billingPhase === 'month1_activation'
+                            ? tr('Teste Grátis Ativo', 'Free Trial Active', 'Prueba Gratis Activa')
+                            : existingSession.billingPhase === 'month1_activation' && isLegacyStepPlan
                               ? tr('Assinatura Ativa · 1º Mês', 'Active Subscription · Month 1', 'Suscripción Activa · 1er Mes')
                               : tr('Assinatura Mensal Ativa', 'Monthly Subscription Active', 'Suscripción Mensual Activa')}
                         </span>
@@ -1311,21 +1314,27 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                               'Cancelación programada: su acceso sigue activo hasta el fin del período actual, sin nuevos cobros.'
                             )
                           : existingSession.subscriptionStatus === 'trial'
-                            ? tr(
-                                `Ao término do 3º dia, a Stripe cobra ${activeMonth1} (1º mês). Somente a partir do 2º mês passa a cobrar ${activeMonthly}/mês. Cancele abaixo antes do término se não quiser continuar.`,
-                                `At the end of day 3, Stripe charges ${activeMonth1} (Month 1). ${activeMonthly}/mo is charged only from Month 2 onward. Cancel below before the trial ends if you do not wish to continue.`,
-                                `Al finalizar el 3er día, Stripe cobra ${activeMonth1} (1er mes). Solo a partir del 2º mes cobra ${activeMonthly}/mes. Cancela abajo antes de que termine si no deseas continuar.`
-                              )
-                            : existingSession.billingPhase === 'month1_activation'
+                            ? isLegacyStepPlan
                               ? tr(
-                                  `Você está no 1º mês (${activeMonth1}). Somente a partir do 2º mês a renovação automática passa para ${activeMonthly}/mês.`,
-                                  `You are in Month 1 (${activeMonth1}). Only from Month 2 onward does automatic renewal shift to ${activeMonthly}/mo.`,
-                                  `Estás en el 1er mes (${activeMonth1}). Solo a partir del 2º mes la renovación automática pasa a ${activeMonthly}/mes.`
+                                  `Seu plano promocional está garantido: após o teste grátis, a cobrança do 1º mês será ${activeMonth1} e a partir do 2º mês passa para ${activeMonthly}/mês. Cancele abaixo se não quiser continuar.`,
+                                  `Your grandfathered plan is locked in: Month 1 is ${activeMonth1}, then ${activeMonthly}/mo from Month 2 onward. Cancel below if you do not wish to continue.`,
+                                  `Tu plan promocional está garantizado: el 1er mes es ${activeMonth1} y desde el 2º mes pasa a ${activeMonthly}/mes. Cancela abajo si no deseas continuar.`
                                 )
                               : tr(
-                                  `Renovação automática mensal ativa no valor de ${activeMonthly}/mês.`,
-                                  `Automatic monthly renewal active at ${activeMonthly}/mo.`,
-                                  `Renovación automática mensual activa de ${activeMonthly}/mes.`
+                                  `Durante os 7 dias grátis você conta com até 5 laudos/dia e 20 mensagens no chat/dia. Ao término do 7º dia, sua assinatura mensal continua por ${activeMonthly}/mês com cota completa. Cancele com 1 clique abaixo antes do término se não quiser continuar.`,
+                                  `During your 7-day free trial you have up to 5 reports/day and 20 chat messages/day. At the end of day 7, your monthly plan continues at ${activeMonthly}/mo with full quota. Cancel in 1 click below before the trial ends if you do not wish to continue.`,
+                                  `Durante tus 7 días gratis cuentas con hasta 5 informes/día y 20 mensajes en el chat/día. Al finalizar el 7º día, tu plan mensual continúa por ${activeMonthly}/mes con cuota completa. Cancela en 1 clic abajo antes de que termine si no deseas continuar.`
+                                )
+                            : existingSession.billingPhase === 'month1_activation' && isLegacyStepPlan
+                              ? tr(
+                                  `Seu plano original foi mantido: você está no 1º mês (${activeMonth1}) e a partir do 2º mês a renovação automática passa para ${activeMonthly}/mês.`,
+                                  `Your original plan is preserved: you are in Month 1 (${activeMonth1}) and renewal shifts to ${activeMonthly}/mo from Month 2 onward.`,
+                                  `Tu plan original se mantiene: estás en el 1er mes (${activeMonth1}) y desde el 2º mes la renovación pasa a ${activeMonthly}/mes.`
+                                )
+                              : tr(
+                                  `Renovação automática mensal ativa no valor de ${activeMonthly}/mês com cota completa liberada.`,
+                                  `Automatic monthly renewal active at ${activeMonthly}/mo with full quota unlocked.`,
+                                  `Renovación automática mensual activa de ${activeMonthly}/mes con cuota completa habilitada.`
                                 )}
                       </p>
 
@@ -1424,32 +1433,20 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
                           {billingStatus?.eligibleForTrial === false
-                            ? billingStatus?.requiresActivationFee
-                              ? tr(
-                                  'Reativar UltrAI Med (Adesão + Mensal)',
-                                  'Reactivate UltrAI Med',
-                                  'Reactivar UltrAI Med'
-                                )
-                              : tr(
-                                  'Reativar Assinatura Mensal',
-                                  'Reactivate Monthly Subscription',
-                                  'Reactivar Suscripción Mensual'
-                                )
+                            ? tr(
+                                'Assinatura Mensal UltrAI Med',
+                                'UltrAI Med Monthly Plan',
+                                'Suscripción Mensual UltrAI Med'
+                              )
                             : tr(
-                                'Teste Grátis de 3 Dias no Cartão',
-                                '3-Day Free Card Trial',
-                                'Prueba Gratis de 3 Días con Tarjeta'
+                                'Teste Grátis de 7 Dias no Cartão',
+                                '7-Day Free Card Trial',
+                                'Prueba Gratis de 7 Días con Tarjeta'
                               )}
                         </span>
                         <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 shrink-0">
                           {billingStatus?.eligibleForTrial === false
-                            ? billingStatus?.requiresActivationFee
-                              ? tr(
-                                  `${checkoutPricing.month1Display} hoje`,
-                                  `${checkoutPricing.month1Display} today`,
-                                  `${checkoutPricing.month1Display} hoy`
-                                )
-                              : `${checkoutPricing.monthlyDisplay}/${tr('mês', 'mo', 'mes')}`
+                            ? `${checkoutPricing.monthlyDisplay}/${tr('mês', 'mo', 'mes')}`
                             : tr(
                                 `${checkoutPricing.zeroDisplay} hoje`,
                                 `${checkoutPricing.zeroDisplay} today`,
@@ -1463,51 +1460,43 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                           <li className="flex items-start gap-2">
                             <CheckCircle2 className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400 shrink-0 mt-0.5" />
                             <span>
-                              <strong>{tr('Dias 1 a 3:', 'Days 1–3:', 'Días 1–3:')}</strong>{' '}
+                              <strong>{tr('Dias 1 a 7:', 'Days 1–7:', 'Días 1–7:')}</strong>{' '}
                               {tr(
-                                `${checkoutPricing.zeroDisplay} hoje (acesso imediato completo).`,
-                                `${checkoutPricing.zeroDisplay} today (instant full access).`,
-                                `${checkoutPricing.zeroDisplay} hoy (acceso completo inmediato).`
+                                `${checkoutPricing.zeroDisplay} hoje — acesso imediato (até 5 laudos/dia e 20 mensagens no chat/dia).`,
+                                `${checkoutPricing.zeroDisplay} today — instant access (up to 5 reports/day and 20 chat messages/day).`,
+                                `${checkoutPricing.zeroDisplay} hoy — acceso inmediato (hasta 5 informes/día y 20 mensajes en el chat/día).`
                               )}
                             </span>
                           </li>
                           <li className="flex items-start gap-2">
                             <CheckCircle2 className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400 shrink-0 mt-0.5" />
                             <span>
-                              <strong>{tr('Ao término do 3º dia:', 'At end of Day 3:', 'Al término del 3er día:')}</strong>{' '}
+                              <strong>{tr('Após o 7º dia:', 'After Day 7:', 'Después del 7º día:')}</strong>{' '}
                               {tr(
-                                `a Stripe cobra ${checkoutPricing.month1Display} (referente ao 1º mês).`,
-                                `Stripe charges ${checkoutPricing.month1Display} (for Month 1).`,
-                                `Stripe cobra ${checkoutPricing.month1Display} (correspondiente al 1er mes).`
+                                `assinatura mensal fixa de ${checkoutPricing.monthlyDisplay}/mês com cota completa liberada automaticamente.`,
+                                `flat monthly plan at ${checkoutPricing.monthlyDisplay}/mo with full quota unlocked automatically.`,
+                                `plan mensual fijo de ${checkoutPricing.monthlyDisplay}/mes con cuota completa liberada automáticamente.`
                               )}
                             </span>
                           </li>
                           <li className="flex items-start gap-2">
                             <CheckCircle2 className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400 shrink-0 mt-0.5" />
                             <span>
-                              <strong>{tr('Somente a partir do 2º mês:', 'Only from Month 2:', 'Solo desde el 2º mes:')}</strong>{' '}
+                              <strong>{tr('Risco zero:', 'Zero risk:', 'Riesgo cero:')}</strong>{' '}
                               {tr(
-                                `cobra ${checkoutPricing.monthlyDisplay}/mês automático. Cancele antes sem cobrança.`,
-                                `charges ${checkoutPricing.monthlyDisplay}/mo automatically. Cancel before with no charge.`,
-                                `cobra ${checkoutPricing.monthlyDisplay}/mes automático. Cancela antes sin costo.`
+                                'o cartão apenas valida seu acesso profissional. Cancele em 1 clique antes do 7º dia e nada será cobrado.',
+                                'your card only validates your medical access. Cancel in 1 click before day 7 and pay nothing.',
+                                'la tarjeta solo valida tu acceso profesional. Cancela en 1 clic antes del 7º día y no se cobrará nada.'
                               )}
                             </span>
                           </li>
                         </ul>
-                      ) : billingStatus?.requiresActivationFee ? (
-                        <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                          {tr(
-                            `Seu período grátis já foi utilizado. Ative hoje por ${checkoutPricing.month1Display} (1º mês) e continue por ${checkoutPricing.monthlyDisplay}/mês a partir do 2º mês.`,
-                            `Your free trial was already used. Activate today for ${checkoutPricing.month1Display} (Month 1) and continue at ${checkoutPricing.monthlyDisplay}/mo from Month 2.`,
-                            `Tu prueba gratis ya fue utilizada. Activa hoy por ${checkoutPricing.month1Display} (1er mes) y continúa por ${checkoutPricing.monthlyDisplay}/mes desde el 2º mes.`
-                          )}
-                        </p>
                       ) : (
                         <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                           {tr(
-                            `Retorne imediatamente com sua assinatura mensal recorrente de ${checkoutPricing.monthlyDisplay}/mês (sem nova taxa de adesão).`,
-                            `Resume immediately with your monthly subscription at ${checkoutPricing.monthlyDisplay}/mo (no activation fee).`,
-                            `Reanuda de inmediato con tu suscripción mensual de ${checkoutPricing.monthlyDisplay}/mes (sin nueva tarifa de activación).`
+                            `Ative imediatamente sua assinatura mensal fixa de ${checkoutPricing.monthlyDisplay}/mês com acesso completo a laudos, calculadoras e chat especialista. Cancele quando quiser.`,
+                            `Activate your flat monthly subscription at ${checkoutPricing.monthlyDisplay}/mo for full access to AI reports, calculators, and specialist chat. Cancel anytime.`,
+                            `Activa de inmediato tu suscripción mensual fija de ${checkoutPricing.monthlyDisplay}/mes con acceso completo a informes, calculadoras y chat especialista. Cancela cuando quieras.`
                           )}
                         </p>
                       )}
@@ -1517,17 +1506,23 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                       <CreditCard className="w-4 h-4 text-teal-700 dark:text-cyan-400 shrink-0" />
                       <div>
                         <p className="font-semibold text-slate-800 dark:text-slate-100">
-                          {tr(
-                            'Cartão de Crédito Internacional (Stripe)',
-                            'Credit Card via Stripe',
-                            'Tarjeta de Crédito vía Stripe'
-                          )}
+                          {billingStatus?.eligibleForTrial === false
+                            ? tr(
+                                'Cartão de Crédito Protegido pela Stripe',
+                                'Credit Card Protected by Stripe',
+                                'Tarjeta de Crédito Protegida por Stripe'
+                              )
+                            : tr(
+                                `Cartão de Crédito Protegido pela Stripe (${checkoutPricing.zeroDisplay} hoje)`,
+                                `Credit Card Protected by Stripe (${checkoutPricing.zeroDisplay} today)`,
+                                `Tarjeta de Crédito Protegida por Stripe (${checkoutPricing.zeroDisplay} hoy)`
+                              )}
                         </p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                           {tr(
-                            'Seus dados do cartão ficam protegidos na Stripe e você pode cancelar em 1 clique dentro do app.',
-                            'Card details are secured by Stripe and you can cancel anytime right inside the app.',
-                            'Tus datos están protegidos por Stripe y puedes cancelar en cualquier momento desde la app.'
+                            'Dados criptografados na Stripe e cancelamento em 1 clique direto no aplicativo.',
+                            'Encrypted by Stripe with 1-click cancellation right inside the app.',
+                            'Datos encriptados en Stripe y cancelación en 1 clic desde la app.'
                           )}
                         </p>
                       </div>
@@ -1560,14 +1555,14 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                           <span>
                             {billingStatus?.eligibleForTrial === false
                               ? tr(
-                                  'Ativar Assinatura no Cartão',
-                                  'Activate Card Subscription',
-                                  'Activar Suscripción con Tarjeta'
+                                  `Ativar Assinatura (${checkoutPricing.monthlyDisplay}/mês)`,
+                                  `Activate Plan (${checkoutPricing.monthlyDisplay}/mo)`,
+                                  `Activar Plan (${checkoutPricing.monthlyDisplay}/mes)`
                                 )
                               : tr(
-                                  'Cadastrar Cartão e Liberar 3 Dias Grátis',
-                                  'Add Card & Start 3-Day Free Trial',
-                                  'Registrar Tarjeta y Activar 3 Días Gratis'
+                                  'Cadastrar Cartão e Liberar 7 Dias Grátis',
+                                  'Add Card & Start 7-Day Free Trial',
+                                  'Registrar Tarjeta y Activar 7 Días Gratis'
                                 )}
                           </span>
                           <ArrowRight className="w-4 h-4" />

@@ -55,6 +55,7 @@ const DEFAULT_TRANSDUCER_BY_SPECIALTY: Record<UltrasoundSpecialty, TransducerTyp
   CERVICOMETRY: 'ENDOCAVITARY',
   VASCULAR_DOPPLER: 'LINEAR',
   SOFT_TISSUES: 'LINEAR',
+  OCULAR: 'LINEAR',
   MSK_SHOULDER: 'LINEAR',
   MSK_ARM: 'LINEAR',
   MSK_ELBOW: 'LINEAR',
@@ -128,6 +129,11 @@ const QUICK_PHRASES: Record<AppLanguage, Partial<Record<UltrasoundSpecialty, str
     SOFT_TISSUES: [
       'Formação nodular ovalada, bem delimitada, isoecogênica com estrias lineares ecogênicas em plano subcutâneo medindo 28 x 12 mm, compatível com lipoma subcutâneo.',
       'Defeito aponeurótico na região umbilical medindo 14 mm com insinuação de conteúdo adiposo omental à manobra de Valsalva, redutível ao repouso (hérnia umbilical).',
+    ],
+    OCULAR: [
+      'Globos oculares de dimensões, contornos e esfericidade preservados, cristalinos tópicos, câmaras vítreas anecoicas, sem sinais de descolamento de retina ou coroide. Bainhas dos nervos ópticos de calibre habitual.',
+      'Membrana hiperecogênica espessa e ondulada na câmara vítrea do olho direito, aderida à papila óptica, sem cruzamento da linha média, compatível com descolamento de retina.',
+      'Ecos puntiformes móveis em suspensão na câmara vítrea com movimentação aos movimentos oculares (after-movement), sugestivos de hemorragia vítrea / opacidades vítreas.',
     ],
     MSK_SHOULDER: [
       'Tendão do supraespinal espessado e heterogêneo com rotura parcial articular de 7 mm próximo à inserção na tuberosidade maior. Discreto líquido na bursa subacromial-subdeltoidea.',
@@ -235,6 +241,10 @@ const QUICK_PHRASES: Record<AppLanguage, Partial<Record<UltrasoundSpecialty, str
       'Oval, well-circumscribed, mildly echogenic subcutaneous nodule with fine linear striations measuring 28 x 12 mm, consistent with a subcutaneous lipoma.',
       'Umbilical fascial defect measuring 14 mm with reducible omental fat herniation during Valsalva maneuver.',
     ],
+    OCULAR: [
+      'Bilateral globes with normal shape, size, and anechoic vitreous chambers. Lenses are normal in position. No retinal or choroidal detachment; normal optic nerve sheath diameters.',
+      'Thick, undulating echogenic membrane within the right vitreous chamber tethered to the optic disc, consistent with retinal detachment.',
+    ],
     MSK_SHOULDER: [
       'Thickened, heterogeneous supraspinatus tendon with a 7 mm articular-sided partial-thickness tear near the greater tuberosity footprint. Mild subacromial-subdeltoid bursal fluid.',
     ],
@@ -306,6 +316,10 @@ const QUICK_PHRASES: Record<AppLanguage, Partial<Record<UltrasoundSpecialty, str
       'Nódulo subcutáneo ovalado, bien delimitado, con estriaciones lineales finas de 28 x 12 mm, compatible con lipoma subcutáneo.',
       'Defecto aponeurótico umbilical de 14 mm con protrusión de grasa omental reducible tras Valsalva.',
     ],
+    OCULAR: [
+      'Globos oculares de forma y dimensiones normales, cristalinos tópicos, cámaras vítreas anecoicas, sin desprendimiento de retina ni coroides. Vainas del nervio óptico conservadas.',
+      'Membrana hiperecogénica ondulada en cámara vítrea derecha fijada a la papila óptica, compatible con desprendimiento de retina.',
+    ],
     MSK_SHOULDER: [
       'Tendón del supraespinoso engrosado y heterogéneo con rotura parcial articular de 7 mm próxima a su inserción. Discreto líquido en bursa subacromio-subdeltoidea.',
     ],
@@ -332,6 +346,7 @@ const GENERAL_SPECIALTIES: UltrasoundSpecialty[] = [
   'PELVIC_GYN',
   'VASCULAR_DOPPLER',
   'SOFT_TISSUES',
+  'OCULAR',
 ];
 
 const OBSTETRIC_SPECIALTIES: UltrasoundSpecialty[] = [

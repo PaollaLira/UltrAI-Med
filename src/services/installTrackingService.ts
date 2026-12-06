@@ -1,9 +1,9 @@
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 
-export type InstallEventType = 'button_click' | 'app_installed';
-export type InstallButtonLocation = 'login_screen' | 'top_bar' | 'browser_event';
-export type InstallPlatform = 'android' | 'ios' | 'desktop' | 'other';
+type InstallEventType = 'button_click' | 'app_installed';
+type InstallButtonLocation = 'login_screen' | 'top_bar' | 'browser_event';
+type InstallPlatform = 'android' | 'ios' | 'desktop' | 'other';
 
 interface QueuedInstallEvent {
   eventId: string;
