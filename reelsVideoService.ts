@@ -11,10 +11,10 @@ const execFileAsync = promisify(execFile);
 const TTS_MODEL = "gemini-3.8-flash-lite-tts";
 const ALLOWED_VOICES = new Set(["Kore", "Zephyr", "Fenrir", "Puck", "Charon"]);
 const VIDEO_FPS = 24;
-const TRANSITION_DURATION_SEC = 0.22;
-const LEAD_IN_SEC = 0.1;
-const INTER_BEAT_GAP_SEC = 0.12;
-const FINAL_TAIL_SEC = 0.85;
+const TRANSITION_DURATION_SEC = 0.18;
+const LEAD_IN_SEC = 0.08;
+const INTER_BEAT_GAP_SEC = 0.05;
+const FINAL_TAIL_SEC = 0.7;
 
 let cachedTtsClient: { key: string; client: GoogleGenAI } | null = null;
 
@@ -268,31 +268,54 @@ function addCleanTransitionSfx(
   mix: Float32Array,
   sampleRate: number,
   transitionTimesSec: number[],
-  finalRevealSec: number
+  finalRevealSec: number,
+  cameraShutterSec?: number
 ): void {
   for (const centerSec of transitionTimesSec) {
-    const durSec = 0.18;
+    const durSec = 0.16;
     const startIdx = Math.max(0, Math.floor((centerSec - durSec * 0.5) * sampleRate));
     const len = Math.floor(durSec * sampleRate);
     for (let j = 0; j < len && startIdx + j < mix.length; j++) {
       const u = j / len;
       const env = Math.sin(Math.PI * u);
       const t = j / sampleRate;
-      const tone = Math.sin(2 * Math.PI * (380 + 520 * u) * t) * env * env * 0.065;
+      const tone = Math.sin(2 * Math.PI * (420 + 640 * u) * t) * env * env * 0.068;
       mix[startIdx + j] += tone;
     }
   }
 
+  // Crisp double-click camera shutter SFX right on the photo-capture flash cut
+  if (typeof cameraShutterSec === "number" && cameraShutterSec > 0) {
+    const clickOffsets = [0, 0.048];
+    for (const offset of clickOffsets) {
+      const startIdx = Math.max(0, Math.floor((cameraShutterSec - 0.06 + offset) * sampleRate));
+      const len = Math.floor(0.032 * sampleRate);
+      for (let j = 0; j < len && startIdx + j < mix.length; j++) {
+        const t = j / sampleRate;
+        const env = Math.exp(-t * 145);
+        const click =
+          (Math.sin(2 * Math.PI * 1950 * t) * 0.55 +
+            Math.sin(2 * Math.PI * 3400 * t) * 0.3 +
+            Math.sin(2 * Math.PI * 920 * t) * 0.15) *
+          env *
+          0.22;
+        mix[startIdx + j] += click;
+      }
+    }
+  }
+
   const chimeStart = Math.max(0, Math.floor(finalRevealSec * sampleRate));
-  const chimeLen = Math.floor(1.0 * sampleRate);
+  const chimeLen = Math.floor(1.05 * sampleRate);
   for (let j = 0; j < chimeLen && chimeStart + j < mix.length; j++) {
     const t = j / sampleRate;
-    const n1 = Math.sin(2 * Math.PI * 523.25 * t) * Math.exp(-t * 4.8);
+    const n1 = Math.sin(2 * Math.PI * 523.25 * t) * Math.exp(-t * 4.6);
     const n2 =
-      t > 0.08 ? Math.sin(2 * Math.PI * 659.25 * (t - 0.08)) * Math.exp(-(t - 0.08) * 4.4) : 0;
+      t > 0.07 ? Math.sin(2 * Math.PI * 659.25 * (t - 0.07)) * Math.exp(-(t - 0.07) * 4.2) : 0;
     const n3 =
-      t > 0.16 ? Math.sin(2 * Math.PI * 1046.5 * (t - 0.16)) * Math.exp(-(t - 0.16) * 3.6) : 0;
-    mix[chimeStart + j] += (n1 * 0.45 + n2 * 0.48 + n3 * 0.4) * 0.14;
+      t > 0.14 ? Math.sin(2 * Math.PI * 783.99 * (t - 0.14)) * Math.exp(-(t - 0.14) * 3.8) : 0;
+    const n4 =
+      t > 0.21 ? Math.sin(2 * Math.PI * 1046.5 * (t - 0.21)) * Math.exp(-(t - 0.21) * 3.4) : 0;
+    mix[chimeStart + j] += (n1 * 0.4 + n2 * 0.44 + n3 * 0.36 + n4 * 0.42) * 0.15;
   }
 }
 
@@ -367,7 +390,7 @@ function escapeAssText(text: string): string {
 function highlightKeywordsForAss(rawChunk: string): string {
   const escaped = escapeAssText(rawChunk);
   return escaped.replace(
-    /(UltrAI Med|IA especializada|IA especialista|laudos|padronizado|PDF|foto do monitor|calculadoras|fetal|pediátrico|adulto|chat|7 dias grátis|7 dias|3 dias grátis|3 dias|link da bio)/gi,
+    /(UltrAI Med|IA especializada|IA especialista|laudos|padronizado|PDF|foto do monitor|calculadoras|fetal|pediátrico|adulto|chat|7 dias grátis|7 dias|link abaixo)/gi,
     "{\\c&HEED322&}$1{\\c&HFFFFFF&}"
   );
 }
@@ -462,6 +485,103 @@ function decodeBase64Image(dataUrlOrBase64: string): Buffer {
   return Buffer.from(raw, "base64");
 }
 
+async function composeCinemaBrollCard(params: {
+  sourcePath: string;
+  outPath: string;
+  appIconPath?: string;
+  title: string;
+  subtitle: string;
+  addViewfinder?: boolean;
+}): Promise<void> {
+  const { sourcePath, outPath, appIconPath, title, subtitle, addViewfinder } = params;
+  const hasIcon = Boolean(appIconPath && fs.existsSync(appIconPath));
+
+  const safeTitle = title.replace(/[':]/g, "");
+  const safeSubtitle = subtitle.replace(/[':]/g, "");
+
+  const filters: string[] = [
+    "[0:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,vignette=PI/6[bg]",
+  ];
+
+  let cur = "bg";
+
+  if (addViewfinder) {
+    // Sleek cyan AI camera-focus brackets highlighting the ultrasound monitor capture
+    filters.push(
+      `[${cur}]` +
+        `drawbox=x=46:y=460:w=42:h=5:color=0x22d3ee@0.92:t=fill,` +
+        `drawbox=x=46:y=460:w=5:h=42:color=0x22d3ee@0.92:t=fill,` +
+        `drawbox=x=256:y=460:w=42:h=5:color=0x22d3ee@0.92:t=fill,` +
+        `drawbox=x=293:y=460:w=5:h=42:color=0x22d3ee@0.92:t=fill,` +
+        `drawbox=x=46:y=666:w=42:h=5:color=0x22d3ee@0.92:t=fill,` +
+        `drawbox=x=46:y=629:w=5:h=42:color=0x22d3ee@0.92:t=fill,` +
+        `drawbox=x=256:y=666:w=42:h=5:color=0x22d3ee@0.92:t=fill,` +
+        `drawbox=x=293:y=629:w=5:h=42:color=0x22d3ee@0.92:t=fill[vf]`
+    );
+    cur = "vf";
+  }
+
+  if (hasIcon && appIconPath) {
+    filters.push(
+      "[1:v]scale=74:74:force_original_aspect_ratio=increase,crop=74:74[ico]",
+      `[${cur}]drawbox=x=140:y=78:w=440:h=92:color=0x040d1a@0.78:t=fill,drawbox=x=140:y=78:w=6:h=92:color=0x22d3ee@0.96:t=fill[box]`,
+      "[box][ico]overlay=158:87[withico]",
+      `[withico]drawtext=font='Noto Sans':text='${safeTitle}':fontcolor=0xffffff:fontsize=34:x=248:y=92[t1]`,
+      `[t1]drawtext=font='Noto Sans':text='${safeSubtitle}':fontcolor=0x22d3ee:fontsize=19:x=249:y=136[out]`
+    );
+    await execFileAsync(
+      "ffmpeg",
+      [
+        "-y",
+        "-threads",
+        "1",
+        "-i",
+        sourcePath,
+        "-i",
+        appIconPath,
+        "-filter_complex",
+        filters.join(";"),
+        "-map",
+        "[out]",
+        "-frames:v",
+        "1",
+        "-q:v",
+        "2",
+        outPath,
+      ],
+      { timeout: 30_000 }
+    );
+    return;
+  }
+
+  filters.push(
+    `[${cur}]drawbox=x=108:y=82:w=504:h=86:color=0x040d1a@0.78:t=fill,drawbox=x=108:y=82:w=6:h=86:color=0x22d3ee@0.96:t=fill[box]`,
+    `[box]drawtext=font='Noto Sans':text='${safeTitle}':fontcolor=0xffffff:fontsize=27:x=134:y=96[t1]`,
+    `[t1]drawtext=font='Noto Sans':text='${safeSubtitle}':fontcolor=0x22d3ee:fontsize=18:x=135:y=134[out]`
+  );
+
+  await execFileAsync(
+    "ffmpeg",
+    [
+      "-y",
+      "-threads",
+      "1",
+      "-i",
+      sourcePath,
+      "-filter_complex",
+      filters.join(";"),
+      "-map",
+      "[out]",
+      "-frames:v",
+      "1",
+      "-q:v",
+      "2",
+      outPath,
+    ],
+    { timeout: 30_000 }
+  );
+}
+
 interface RenderReelsVideoInput {
   apiKey: string;
   /**
@@ -477,13 +597,13 @@ interface RenderReelsVideoInput {
    */
   slidesBase64: string[];
   /**
-   * 6 natural narration beats matching the 11 fast visual shots:
-   * [0] Hook + Foto ou Texto  -> splits across Doctor Intro + Slide[0]
-   * [1] Leitura da Foto       -> Slide[1] (with animated cyan scan beam)
-   * [2] Laudo Completo & CBR  -> splits across Slide[2] + Slide[3]
-   * [3] Calculadoras          -> splits across Slide[4] (Adulto) + Slide[5] (Fetal)
-   * [4] Chat IA Especialista  -> splits across Slide[6] (Pergunta) + Slide[7] (Resposta)
-   * [5] Encerramento CTA      -> splits across 2x2 Bento + Official Cover
+   * 6 natural narration beats matching up to 13 dynamic cinema cuts:
+   * [0] Hook + Foto ou Texto  -> Doctor Tired + Doctor Photo Snap (flash) + Slide[0]
+   * [1] Leitura da Foto       -> Slide[1] (with dual-glow animated cyan AI laser scan)
+   * [2] Laudo Completo & CBR  -> Slide[2] + Slide[3]
+   * [3] Calculadoras          -> Slide[4] (Adulto) + Slide[5] (Fetal)
+   * [4] Chat IA Especialista  -> Doctor Chat B-roll + Slide[6] + Slide[7]
+   * [5] Encerramento CTA      -> Doctor Happy Closing + Official 7-Day Cover
    */
   scripts: string[];
   voiceName?: string;
@@ -492,6 +612,9 @@ interface RenderReelsVideoInput {
   includeDoctorIntro?: boolean;
   staticCoverPath: string;
   doctorIntroPath: string;
+  doctorPhotoPath?: string;
+  doctorChatPath?: string;
+  doctorClosingPath?: string;
   appIconPath: string;
   onProgress?: (stage: string) => void;
 }
@@ -501,8 +624,17 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
     input.voiceName && ALLOWED_VOICES.has(input.voiceName) ? input.voiceName : "Zephyr";
   const includeCaptions = input.includeCaptions === true;
   const includeMusic = input.includeMusic !== false;
-  const includeDoctorIntro =
+  const includeDoctorScenes =
     input.includeDoctorIntro !== false && fs.existsSync(input.doctorIntroPath);
+  const hasPhotoBroll = Boolean(
+    includeDoctorScenes && input.doctorPhotoPath && fs.existsSync(input.doctorPhotoPath)
+  );
+  const hasChatBroll = Boolean(
+    includeDoctorScenes && input.doctorChatPath && fs.existsSync(input.doctorChatPath)
+  );
+  const hasClosingBroll = Boolean(
+    includeDoctorScenes && input.doctorClosingPath && fs.existsSync(input.doctorClosingPath)
+  );
 
   const scripts = input.scripts
     .map((s) => (typeof s === "string" ? s.trim().slice(0, 280) : ""))
@@ -518,12 +650,12 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
 
   const ttsAi = getTtsAiClient(input.apiKey);
 
-  input.onProgress?.("Gerando narração dinâmica com voz de IA em português (6 blocos)...");
+  input.onProgress?.("Gerando narração comercial com voz de IA em português (6 blocos)...");
   const beatWavs: ParsedWav[] = await Promise.all(
     scripts.map((script) => generateBeatSpeechWav(ttsAi, script, voiceName))
   );
 
-  input.onProgress?.("Sincronizando 11 cortes rápidos, batida moderna e efeitos sonoros...");
+  input.onProgress?.("Sincronizando 13 cortes cinematográficos, trilha e efeitos sonoros...");
   const sampleRate = 24000;
   const beatFloats = beatWavs.map((w) =>
     trimSilenceEdges(pcmBufferToMonoFloat(w, sampleRate), sampleRate)
@@ -567,31 +699,62 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
     beatTimings[i].spanSec = Math.max(1.4, spanEndSec - spanStartSec);
   }
 
-  // Build exact shot list (10 or 11 fast shots — ~2.5s to 3.4s each!)
+  // Build exact cinema shot list (up to 13 crisp 1.8s–3.0s cuts, zero cramped mosaic!)
   interface ShotPlan {
     sourceKey:
       | "intro"
+      | "broll_photo"
       | "slide0"
       | "slide1"
       | "slide2"
       | "slide3"
       | "slide4"
       | "slide5"
+      | "broll_chat"
       | "slide6"
       | "slide7"
-      | "bento"
+      | "broll_closing"
       | "cover";
     visibleSec: number;
     transitionAfter?: string;
     addScanBeam?: boolean;
+    isCameraShutterCut?: boolean;
     motion: (frames: number) => string;
   }
 
   const shots: ShotPlan[] = [];
 
-  // Beat 0: Doctor Hook (~44%) + Real Exam Setup "Foto ou Texto" (~56%)
-  if (includeDoctorIntro) {
-    const d0 = Math.max(1.8, Math.min(3.1, beatTimings[0].spanSec * 0.44));
+  // Beat 0: Tired Doctor -> Doctor Snapping Monitor Photo (camera flash!) -> Real App Foto ou Texto
+  if (includeDoctorScenes && hasPhotoBroll) {
+    const d0 = Math.max(1.6, beatTimings[0].spanSec * 0.34);
+    const d1 = Math.max(1.6, beatTimings[0].spanSec * 0.35);
+    const d2 = Math.max(1.5, beatTimings[0].spanSec - d0 - d1);
+    shots.push(
+      {
+        sourceKey: "intro",
+        visibleSec: d0,
+        transitionAfter: "slideleft",
+        motion: (f) =>
+          `zoompan=z='1.01+0.10*(on/${f})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+12*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+      },
+      {
+        sourceKey: "broll_photo",
+        visibleSec: d1,
+        transitionAfter: "fadewhite",
+        isCameraShutterCut: true,
+        motion: (f) =>
+          `zoompan=z='1.02+0.12*(on/${f})':x='iw/2-(iw/zoom/2)-12*(on/${f})':y='ih/2-(ih/zoom/2)':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+      },
+      {
+        sourceKey: "slide0",
+        visibleSec: d2,
+        transitionAfter: "smoothleft",
+        motion: (f) =>
+          `zoompan=z='if(lt(on,5),1.17-0.14*(on/5),1.03+0.09*(on/${f}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+14*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+      }
+    );
+  } else if (includeDoctorScenes) {
+    const d0 = Math.max(1.8, Math.min(3.0, beatTimings[0].spanSec * 0.44));
     const d1 = Math.max(1.5, beatTimings[0].spanSec - d0);
     shots.push(
       {
@@ -599,14 +762,14 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
         visibleSec: d0,
         transitionAfter: "slideup",
         motion: (f) =>
-          `zoompan=z='1+0.09*(on/${f})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+10*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+          `zoompan=z='1+0.10*(on/${f})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+10*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
       },
       {
         sourceKey: "slide0",
         visibleSec: d1,
         transitionAfter: "smoothleft",
         motion: (f) =>
-          `zoompan=z='if(lt(on,6),1.13-0.11*(on/6),1.02+0.09*(on/${f}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+14*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+          `zoompan=z='if(lt(on,5),1.15-0.12*(on/5),1.03+0.09*(on/${f}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+14*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
       }
     );
   } else {
@@ -615,18 +778,18 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
       visibleSec: beatTimings[0].spanSec,
       transitionAfter: "smoothleft",
       motion: (f) =>
-        `zoompan=z='if(lt(on,6),1.13-0.11*(on/6),1.02+0.09*(on/${f}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+14*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+        `zoompan=z='if(lt(on,5),1.15-0.12*(on/5),1.03+0.09*(on/${f}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+14*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
     });
   }
 
-  // Beat 1: Real Ultrasound Viewer + Animated Cyan AI Scanner Line
+  // Beat 1: Real Ultrasound Viewer + Dual-Glow Animated Cyan AI Laser Scanner
   shots.push({
     sourceKey: "slide1",
     visibleSec: beatTimings[1].spanSec,
     addScanBeam: true,
-    transitionAfter: "slideup",
+    transitionAfter: "smoothup",
     motion: (f) =>
-      `zoompan=z='if(lt(on,6),1.14-0.12*(on/6),1.02+0.10*(on/${f}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+16*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+      `zoompan=z='if(lt(on,5),1.16-0.13*(on/5),1.03+0.11*(on/${f}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+18*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
   });
 
   // Beat 2: Report Top (Editar / Copiar / PDF — 52%) -> Report Bottom (Impressão Diagnóstica + CBR — 48%)
@@ -639,19 +802,19 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
         visibleSec: rTop,
         transitionAfter: "wipeup",
         motion: (f) =>
-          `zoompan=z='if(lt(on,6),1.14-0.12*(on/6),1.02+0.09*(on/${f}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)-10*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+          `zoompan=z='if(lt(on,5),1.16-0.13*(on/5),1.03+0.10*(on/${f}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)-12*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
       },
       {
         sourceKey: "slide3",
         visibleSec: rBot,
-        transitionAfter: "slideleft",
+        transitionAfter: "hblur",
         motion: (f) =>
-          `zoompan=z='1.09-0.07*(on/${f})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+12*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+          `zoompan=z='1.11-0.08*(on/${f})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+14*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
       }
     );
   }
 
-  // Beat 3: Calculadoras Adulto (50%) -> Calculadoras Fetal (50%) — dynamic tab switch feel!
+  // Beat 3: Calculadoras Adulto (50%) -> Calculadoras Fetal (50%)
   {
     const mAdu = Math.max(1.4, beatTimings[3].spanSec * 0.5);
     const mFet = Math.max(1.4, beatTimings[3].spanSec - mAdu);
@@ -659,22 +822,49 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
       {
         sourceKey: "slide4",
         visibleSec: mAdu,
-        transitionAfter: "smoothleft",
+        transitionAfter: "slideleft",
         motion: (f) =>
-          `zoompan=z='if(lt(on,6),1.13-0.11*(on/6),1.02+0.09*(on/${f}))':x='iw/2-(iw/zoom/2)-10*(on/${f})':y='ih/2-(ih/zoom/2)':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+          `zoompan=z='if(lt(on,5),1.15-0.12*(on/5),1.03+0.09*(on/${f}))':x='iw/2-(iw/zoom/2)-12*(on/${f})':y='ih/2-(ih/zoom/2)':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
       },
       {
         sourceKey: "slide5",
         visibleSec: mFet,
-        transitionAfter: "slideup",
+        transitionAfter: "smoothup",
         motion: (f) =>
-          `zoompan=z='if(lt(on,6),1.13-0.11*(on/6),1.02+0.09*(on/${f}))':x='iw/2-(iw/zoom/2)+10*(on/${f})':y='ih/2-(ih/zoom/2)':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+          `zoompan=z='if(lt(on,5),1.15-0.12*(on/5),1.03+0.09*(on/${f}))':x='iw/2-(iw/zoom/2)+12*(on/${f})':y='ih/2-(ih/zoom/2)':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
       }
     );
   }
 
-  // Beat 4: Chat IA Foto + Pergunta (46%) -> Chat IA Resposta Clínica Raciocínio (54%)
-  {
+  // Beat 4: Doctor Consulting Glowing Phone -> Real Chat Photo Question -> Real Chat Clinical Reasoning
+  if (hasChatBroll) {
+    const cBroll = Math.max(1.5, beatTimings[4].spanSec * 0.33);
+    const cAsk = Math.max(1.4, beatTimings[4].spanSec * 0.31);
+    const cAns = Math.max(1.5, beatTimings[4].spanSec - cBroll - cAsk);
+    shots.push(
+      {
+        sourceKey: "broll_chat",
+        visibleSec: cBroll,
+        transitionAfter: "slideup",
+        motion: (f) =>
+          `zoompan=z='1.01+0.11*(on/${f})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)-8*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+      },
+      {
+        sourceKey: "slide6",
+        visibleSec: cAsk,
+        transitionAfter: "wipeup",
+        motion: (f) =>
+          `zoompan=z='if(lt(on,5),1.14-0.11*(on/5),1.03+0.10*(on/${f}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)-16*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+      },
+      {
+        sourceKey: "slide7",
+        visibleSec: cAns,
+        transitionAfter: "hblur",
+        motion: (f) =>
+          `zoompan=z='1.03+0.11*(on/${f})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)+22*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+      }
+    );
+  } else {
     const cAsk = Math.max(1.4, beatTimings[4].spanSec * 0.46);
     const cAns = Math.max(1.5, beatTimings[4].spanSec - cAsk);
     shots.push(
@@ -683,7 +873,7 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
         visibleSec: cAsk,
         transitionAfter: "wipeup",
         motion: (f) =>
-          `zoompan=z='if(lt(on,6),1.12-0.10*(on/6),1.02+0.10*(on/${f}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)-14*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+          `zoompan=z='if(lt(on,5),1.14-0.11*(on/5),1.03+0.10*(on/${f}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)-14*(on/${f})':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
       },
       {
         sourceKey: "slide7",
@@ -695,15 +885,15 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
     );
   }
 
-  // Beat 5: 2x2 Bento Mosaic Showcase (46%) -> Official UltrAI Med Cover (54%)
-  {
-    const bSec = Math.max(1.5, Math.min(2.8, beatTimings[5].spanSec * 0.46));
-    const cSec = Math.max(1.8, beatTimings[5].spanSec - bSec);
+  // Beat 5: Radiant Doctor (Phone + Laptop) -> Luminous Flash into Official 7-Day Free Cover
+  if (hasClosingBroll) {
+    const bSec = Math.max(1.6, Math.min(2.6, beatTimings[5].spanSec * 0.45));
+    const cSec = Math.max(2.0, beatTimings[5].spanSec - bSec);
     shots.push(
       {
-        sourceKey: "bento",
+        sourceKey: "broll_closing",
         visibleSec: bSec,
-        transitionAfter: "radial",
+        transitionAfter: "fadewhite",
         motion: (f) =>
           `zoompan=z='1.12-0.10*(on/${f})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
       },
@@ -711,17 +901,28 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
         sourceKey: "cover",
         visibleSec: cSec,
         motion: (f) =>
-          `zoompan=z='if(lt(on,7),1.16-0.14*(on/7),1.02+0.08*(on/${f})+0.012*sin(on/3))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+          `zoompan=z='if(lt(on,6),1.18-0.16*(on/6),1.02+0.07*(on/${f})+0.011*sin(on/3))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
       }
     );
+  } else {
+    shots.push({
+      sourceKey: "cover",
+      visibleSec: beatTimings[5].spanSec,
+      motion: (f) =>
+        `zoompan=z='if(lt(on,6),1.18-0.16*(on/6),1.02+0.07*(on/${f})+0.011*sin(on/3))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=720x1280:fps=${VIDEO_FPS}`,
+    });
   }
 
-  // Compute exact transition timestamps for SFX
+  // Compute exact transition timestamps for SFX (including shutter click!)
   const transitionTimesSec: number[] = [];
+  let cameraShutterSec: number | undefined;
   let tAccum = 0;
   for (let i = 0; i < shots.length - 1; i++) {
     tAccum += shots[i].visibleSec;
     transitionTimesSec.push(tAccum);
+    if (shots[i].isCameraShutterCut) {
+      cameraShutterSec = tAccum;
+    }
   }
   const finalRevealSec = transitionTimesSec[transitionTimesSec.length - 1] ?? totalAudioSec - 2.5;
 
@@ -742,7 +943,7 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
     for (let i = 0; i < totalSamples; i++) {
       mix[i] += groove[i];
     }
-    addCleanTransitionSfx(mix, sampleRate, transitionTimesSec, finalRevealSec);
+    addCleanTransitionSfx(mix, sampleRate, transitionTimesSec, finalRevealSec, cameraShutterSec);
   }
 
   for (let i = 0; i < 6; i++) {
@@ -752,7 +953,7 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
       const a = Math.abs(samples[j]);
       if (a > peak) peak = a;
     }
-    const gain = Math.min(1.4, 0.9 / peak);
+    const gain = Math.min(1.42, 0.91 / peak);
     const startIdx = Math.floor(beatTimings[i].voiceStartSec * sampleRate);
     for (let j = 0; j < samples.length && startIdx + j < totalSamples; j++) {
       mix[startIdx + j] += samples[j] * gain;
@@ -781,87 +982,66 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
     fs.copyFileSync(input.staticCoverPath, coverPath);
     slideFiles.cover = coverPath;
 
-    input.onProgress?.("Compondo abertura no consultório e mosaico das telas reais...");
+    input.onProgress?.("Compondo cenas cinematográficas no consultório com gráficos IA...");
 
-    if (includeDoctorIntro) {
+    const brollTasks: Promise<void>[] = [];
+
+    if (includeDoctorScenes) {
       const introCardPath = path.join(tempDir, "intro_doctor.jpg");
-      const hasIcon = fs.existsSync(input.appIconPath);
-      if (hasIcon) {
-        await execFileAsync(
-          "ffmpeg",
-          [
-            "-y",
-            "-threads",
-            "1",
-            "-i",
-            input.doctorIntroPath,
-            "-i",
-            input.appIconPath,
-            "-filter_complex",
-            [
-              "[0:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280[bg]",
-              "[1:v]scale=78:78:force_original_aspect_ratio=increase,crop=78:78[ico]",
-              "[bg]drawbox=x=176:y=78:w=368:h=92:color=0x040d1a@0.78:t=fill[box]",
-              "[box][ico]overlay=188:85[withico]",
-              "[withico]drawtext=font='Noto Sans':text='UltrAI Med':fontcolor=0xffffff:fontsize=36:x=282:y=92[t1]",
-              "[t1]drawtext=font='Noto Sans':text='IA Especializada em USG':fontcolor=0x22d3ee:fontsize=19:x=283:y=136[out]",
-            ].join(";"),
-            "-map",
-            "[out]",
-            "-frames:v",
-            "1",
-            "-q:v",
-            "2",
-            introCardPath,
-          ],
-          { timeout: 30_000 }
-        );
-      } else {
-        fs.copyFileSync(input.doctorIntroPath, introCardPath);
-      }
       slideFiles.intro = introCardPath;
+      brollTasks.push(
+        composeCinemaBrollCard({
+          sourcePath: input.doctorIntroPath,
+          outPath: introCardPath,
+          appIconPath: input.appIconPath,
+          title: "UltrAI Med",
+          subtitle: "IA Especializada em USG",
+        })
+      );
     }
 
-    // 2x2 Bento Mosaic showcasing the 4 hero features: Laudo (slide2), USG Scan (slide1), Medidas (slide4), Chat IA (slide6)
-    const bentoPath = path.join(tempDir, "bento_4up.jpg");
-    await execFileAsync(
-      "ffmpeg",
-      [
-        "-y",
-        "-threads",
-        "1",
-        "-i",
-        slideFiles.slide2,
-        "-i",
-        slideFiles.slide1,
-        "-i",
-        slideFiles.slide4,
-        "-i",
-        slideFiles.slide6,
-        "-filter_complex",
-        [
-          "color=c=0x040d1a:s=720x1280:d=1[bg]",
-          "[0:v]scale=324:576:force_original_aspect_ratio=increase,crop=324:576[t0]",
-          "[1:v]scale=324:576:force_original_aspect_ratio=increase,crop=324:576[t1]",
-          "[2:v]scale=324:576:force_original_aspect_ratio=increase,crop=324:576[t2]",
-          "[3:v]scale=324:576:force_original_aspect_ratio=increase,crop=324:576[t3]",
-          "[bg][t0]overlay=24:96[b1]",
-          "[b1][t1]overlay=372:96[b2]",
-          "[b2][t2]overlay=24:688[b3]",
-          "[b3][t3]overlay=372:688[b4]",
-          "[b4]drawtext=font='Noto Sans':text='UltrAI Med':fontcolor=0x22d3ee:fontsize=38:x=(w-text_w)/2:y=34[bout]",
-        ].join(";"),
-        "-map",
-        "[bout]",
-        "-frames:v",
-        "1",
-        "-q:v",
-        "2",
-        bentoPath,
-      ],
-      { timeout: 30_000 }
-    );
-    slideFiles.bento = bentoPath;
+    if (hasPhotoBroll && input.doctorPhotoPath) {
+      const photoCardPath = path.join(tempDir, "broll_photo.jpg");
+      slideFiles.broll_photo = photoCardPath;
+      brollTasks.push(
+        composeCinemaBrollCard({
+          sourcePath: input.doctorPhotoPath,
+          outPath: photoCardPath,
+          title: "Foto do Monitor -> Laudo",
+          subtitle: "Captura inteligente em 1 clique",
+          addViewfinder: true,
+        })
+      );
+    }
+
+    if (hasChatBroll && input.doctorChatPath) {
+      const chatCardPath = path.join(tempDir, "broll_chat.jpg");
+      slideFiles.broll_chat = chatCardPath;
+      brollTasks.push(
+        composeCinemaBrollCard({
+          sourcePath: input.doctorChatPath,
+          outPath: chatCardPath,
+          title: "Chat IA Especialista",
+          subtitle: "Discuta casos e achados na hora",
+        })
+      );
+    }
+
+    if (hasClosingBroll && input.doctorClosingPath) {
+      const closingCardPath = path.join(tempDir, "broll_closing.jpg");
+      slideFiles.broll_closing = closingCardPath;
+      brollTasks.push(
+        composeCinemaBrollCard({
+          sourcePath: input.doctorClosingPath,
+          outPath: closingCardPath,
+          appIconPath: input.appIconPath,
+          title: "UltrAI Med",
+          subtitle: "Celular e Computador",
+        })
+      );
+    }
+
+    await Promise.all(brollTasks);
 
     const audioPath = path.join(tempDir, "master_audio.wav");
     fs.writeFileSync(audioPath, encodeMono16Wav(masterInt16, sampleRate));
@@ -873,7 +1053,7 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
 
     const outputPath = path.join(tempDir, "ultrai-med-reels.mp4");
 
-    input.onProgress?.("Renderizando vídeo MP4 dinâmico (11 cenas rápidas em 9:16)...");
+    input.onProgress?.(`Renderizando vídeo comercial MP4 (${shots.length} cenas rápidas em 9:16)...`);
 
     const filterParts: string[] = [];
     const clipDurs: number[] = [];
@@ -882,19 +1062,26 @@ export async function renderReelsMp4Video(input: RenderReelsVideoInput): Promise
       const shot = shots[i];
       const clipDur = shot.visibleSec + (i < shots.length - 1 ? TRANSITION_DURATION_SEC : 0);
       clipDurs.push(clipDur);
-      const frames = Math.max(20, Math.round(clipDur * VIDEO_FPS));
+      const frames = Math.max(18, Math.round(clipDur * VIDEO_FPS));
       const baseChain = `[${i}:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1,${shot.motion(
         frames
       )},format=yuv420p,setpts=PTS-STARTPTS`;
 
       if (shot.addScanBeam) {
+        // Dual-layer glowing cyan AI scanner (soft wide glow aura + razor-sharp laser core)
         const beamDur = (clipDur + 0.5).toFixed(2);
         filterParts.push(`${baseChain}[v${i}raw]`);
         filterParts.push(
-          `color=c=0x22d3ee@0.78:s=480x5:r=${VIDEO_FPS}:d=${beamDur},format=rgba[beam${i}]`
+          `color=c=0x22d3ee@0.26:s=484x34:r=${VIDEO_FPS}:d=${beamDur},format=rgba[glow${i}]`
         );
         filterParts.push(
-          `[v${i}raw][beam${i}]overlay=x=120:y='468+86*sin(t*3.2)':shortest=1:format=auto,format=yuv420p[v${i}]`
+          `color=c=0x22d3ee@0.94:s=484x4:r=${VIDEO_FPS}:d=${beamDur},format=rgba[beam${i}]`
+        );
+        filterParts.push(
+          `[v${i}raw][glow${i}]overlay=x=118:y='453+92*sin(t*3.6)':shortest=1:format=auto[v${i}g]`
+        );
+        filterParts.push(
+          `[v${i}g][beam${i}]overlay=x=118:y='468+92*sin(t*3.6)':shortest=1:format=auto,format=yuv420p[v${i}]`
         );
       } else {
         filterParts.push(`${baseChain}[v${i}]`);

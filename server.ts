@@ -3596,6 +3596,27 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
       "reels",
       "opening-doctor-hook.jpg"
     );
+    const doctorPhotoPath = path.join(
+      __dirname,
+      "public",
+      "assets",
+      "reels",
+      "broll-doctor-photo.jpg"
+    );
+    const doctorChatPath = path.join(
+      __dirname,
+      "public",
+      "assets",
+      "reels",
+      "broll-doctor-chat.jpg"
+    );
+    const doctorClosingPath = path.join(
+      __dirname,
+      "public",
+      "assets",
+      "reels",
+      "broll-doctor-closing.jpg"
+    );
     const appIconPath = path.join(__dirname, "public", "assets", "ultrai-med-icon.jfif");
 
     void (async () => {
@@ -3610,6 +3631,9 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
           includeDoctorIntro,
           staticCoverPath,
           doctorIntroPath,
+          doctorPhotoPath,
+          doctorChatPath,
+          doctorClosingPath,
           appIconPath,
           onProgress: (stage) => {
             job.stage = stage;

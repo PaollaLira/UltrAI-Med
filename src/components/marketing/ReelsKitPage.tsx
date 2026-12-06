@@ -145,16 +145,16 @@ const DEFAULT_REELS_SCRIPTS: string[] = [
   'Em segundos, o laudo sai completo, padronizado na literatura médica e pronto para editar, copiar ou exportar em PDF.',
   'E você ainda tem calculadoras e valores de referência adulto, pediátrico e fetal sempre na palma da mão.',
   'Bateu dúvida em uma imagem? Mande no chat e discuta o caso na hora com uma IA especialista em ultrassonografia.',
-  'UltrAI Med no celular e computador. Teste grátis por 7 dias no link da bio!',
+  'UltrAI Med no celular e computador. Teste grátis por 7 dias no link abaixo!',
 ];
 
 const SCENE_LABELS: string[] = [
-  'Bloco 1 (2 cortes) — Abertura Médica + Tela Foto ou Texto',
-  'Bloco 2 (1 corte) — Leitura da Foto + Scanner IA',
+  'Bloco 1 (3 cortes) — Médica Cansada + Foto no Monitor (Flash) + App',
+  'Bloco 2 (1 corte) — Leitura da Foto + Scanner IA Laser',
   'Bloco 3 (2 cortes) — Laudo Completo + Impressão & Literatura CBR',
   'Bloco 4 (2 cortes) — Calculadoras Adulto + Referências Fetal',
-  'Bloco 5 (2 cortes) — Chat IA com Foto + Raciocínio Clínico',
-  'Bloco 6 (2 cortes) — Mosaico 4 Telas + Capa 7 Dias Grátis',
+  'Bloco 5 (3 cortes) — Médica no Celular + Chat com Foto + Raciocínio Clínico',
+  'Bloco 6 (2 cortes) — Médica Sorrindo (Celular e Notebook) + Capa 7 Dias Grátis',
 ];
 
 const VOICE_OPTIONS: Array<{ id: string; label: string }> = [
@@ -206,7 +206,13 @@ export const ReelsKitPage: React.FC = () => {
   const [showScriptEditor, setShowScriptEditor] = useState<boolean>(false);
   const [isGeneratingVideo, setIsGeneratingVideo] = useState<boolean>(false);
   const [videoStage, setVideoStage] = useState<string>('');
-  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(() => {
+    try {
+      return window.sessionStorage.getItem('ultrai_last_reels_url');
+    } catch {
+      return null;
+    }
+  });
 
   const slide0Ref = useRef<HTMLDivElement>(null);
   const slide1Ref = useRef<HTMLDivElement>(null);
@@ -220,6 +226,28 @@ export const ReelsKitPage: React.FC = () => {
   useEffect(() => {
     document.documentElement.classList.add('dark');
   }, []);
+
+  useEffect(() => {
+    if (!videoUrl) return;
+    let active = true;
+    fetch(videoUrl, { method: 'HEAD', cache: 'no-store' })
+      .then((res) => {
+        if (!res.ok && active) {
+          setVideoUrl(null);
+          try {
+            window.sessionStorage.removeItem('ultrai_last_reels_url');
+          } catch {
+            // ignore storage errors
+          }
+        }
+      })
+      .catch(() => {
+        // keep current URL on transient error
+      });
+    return () => {
+      active = false;
+    };
+  }, [videoUrl]);
 
   const captureSlideAsJpeg = async (
     node: HTMLDivElement,
@@ -266,8 +294,8 @@ export const ReelsKitPage: React.FC = () => {
 
   const downloadStaticCapa = () => {
     const link = document.createElement('a');
-    link.href = '/assets/reels/print-4-capa.jpg';
-    link.download = 'ultrai-med-print-9-capa.jpg';
+    link.href = '/assets/reels/print-4-capa.jpg?v=7d';
+    link.download = 'ultrai-med-print-9-capa-7-dias.jpg';
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -337,7 +365,7 @@ export const ReelsKitPage: React.FC = () => {
         capturedSlides.push(jpgDataUrl);
       }
 
-      setVideoStage('Enviando roteiro dinâmico (11 cortes rápidos) para o servidor...');
+      setVideoStage('Enviando roteiro cinematográfico (13 cortes dinâmicos) para o servidor...');
 
       const startRes = await fetch('/api/reels/render-jobs', {
         method: 'POST',
@@ -428,6 +456,11 @@ export const ReelsKitPage: React.FC = () => {
       }
 
       setVideoUrl(downloadUrl);
+      try {
+        window.sessionStorage.setItem('ultrai_last_reels_url', downloadUrl);
+      } catch {
+        // ignore storage errors
+      }
       setVideoStage('');
     } catch (err: unknown) {
       const message =
@@ -460,11 +493,11 @@ export const ReelsKitPage: React.FC = () => {
                 <ArrowLeft className="w-4 h-4" />
               </a>
               <h1 className="text-lg sm:text-xl font-bold text-white">
-                UltrAI Med — Estúdio Reels Pro (11 Cenas Rápidas · Sem Marca d&apos;Água)
+                UltrAI Med — Estúdio Reels Pro (13 Cortes Cinematográficos · Sem Marca d&apos;Água)
               </h1>
             </div>
             <p className="text-xs sm:text-sm text-slate-400">
-              Edição didática estilo anúncio profissional: <strong>11 cortes dinâmicos (~2,5 a 3,4s por cena)</strong> percorrendo <strong>8 telas reais do app</strong> + abertura médica + mosaico 2×2 + capa oficial.
+              Edição comercial de alta retenção: <strong>13 cortes dinâmicos (~1,8 a 2,9s por cena)</strong> intercalando <strong>4 cenas reais com a médica no consultório</strong>, <strong>8 telas reais do app</strong> com flash de câmera e scanner laser IA + capa oficial 7 dias grátis.
             </p>
           </div>
 
@@ -489,10 +522,10 @@ export const ReelsKitPage: React.FC = () => {
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2 text-cyan-300 text-xs font-bold uppercase tracking-wide">
                 <Film className="w-4 h-4" />
-                <span>Reels MP4 Dinâmico · 11 cortes (~3s/tela) · 9:16 HD · Zero marca d&apos;água</span>
+                <span>Reels Comercial MP4 · 13 cortes cinematográficos · 9:16 HD · Zero marca d&apos;água</span>
               </div>
               <p className="text-xs sm:text-sm text-slate-300">
-                Ritmo comercial sem tela parada: mostra <strong>abertura no consultório</strong>, <strong>foto ou texto</strong>, <strong>scanner IA na imagem</strong>, <strong>laudo completo + PDF + literatura CBR</strong>, <strong>calculadoras adulto e fetal</strong>, <strong>chat com foto + raciocínio clínico</strong> e <strong>mosaico 4 telas</strong>.
+                Visual de comercial profissional de IA: alterna <strong>4 cenas cinematográficas da médica no consultório</strong> (cansada digitando, fotografando o monitor com flash, tirando dúvida no chat e sorrindo no celular/notebook) com as <strong>8 telas reais do app</strong> e a <strong>capa oficial 7 dias grátis</strong>.
               </p>
             </div>
 
@@ -508,7 +541,7 @@ export const ReelsKitPage: React.FC = () => {
                 <Zap className="w-4 h-4" />
               )}
               <span>
-                {isGeneratingVideo ? 'Gerando Vídeo Dinâmico...' : 'Gerar Vídeo Reels Dinâmico (MP4)'}
+                {isGeneratingVideo ? 'Gerando Vídeo Comercial...' : 'Gerar Vídeo Reels Comercial (MP4)'}
               </span>
             </button>
           </div>
@@ -541,7 +574,7 @@ export const ReelsKitPage: React.FC = () => {
                 className="rounded border-slate-600 bg-slate-900 text-cyan-500 focus:ring-cyan-500"
               />
               <Clapperboard className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Abertura com médica no consultório</span>
+              <span>Cenas com médica no consultório (4 cortes)</span>
             </label>
 
             <label className="flex items-center gap-2 text-xs text-slate-200 bg-slate-950/70 border border-slate-800 rounded-lg px-3 py-2 cursor-pointer select-none">
@@ -644,7 +677,7 @@ export const ReelsKitPage: React.FC = () => {
                   <span>Vídeo Reels MP4 pronto para postar no Instagram!</span>
                 </div>
                 <p className="text-xs sm:text-sm text-slate-300 max-w-md">
-                  Formato vertical <strong>9:16 HD (MP4 H.264/AAC)</strong>, 100% sem marca d&apos;água, com <strong>11 cenas dinâmicas</strong> percorrendo todas as telas reais do UltrAI Med, scanner de IA animado, trilha moderna e narração natural em português.
+                  Formato vertical <strong>9:16 HD (MP4 H.264/AAC)</strong>, 100% sem marca d&apos;água, com <strong>13 cortes cinematográficos</strong> intercalando 4 cenas reais com a médica, 8 telas reais do app, flash de câmera, scanner laser IA, trilha moderna e narração natural em português.
                 </p>
                 <a
                   href={`${videoUrl}?download=1`}
@@ -668,10 +701,10 @@ export const ReelsKitPage: React.FC = () => {
         {/* Storyboard Section Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <h2 className="text-sm font-bold text-slate-200">
-            Storyboard Real do Vídeo (8 Telas Reais do UltrAI Med + Capa Oficial)
+            Storyboard Real do Vídeo (8 Telas Reais do UltrAI Med + Capa Oficial 7 Dias)
           </h2>
           <span className="text-xs text-slate-400">
-            Cada tela fica ~2,5 a 3,4s no vídeo com zoom, transições rápidas e mosaico final automático
+            Ritmo comercial (~1,8 a 2,9s por corte) alternando a médica no consultório com as telas reais do app
           </span>
         </div>
 
@@ -1202,8 +1235,9 @@ export const ReelsKitPage: React.FC = () => {
           <div className="flex flex-col items-center gap-3">
             <div className="w-[360px] h-[640px] rounded-2xl overflow-hidden border border-slate-800 bg-slate-900">
               <img
-                src="/assets/reels/print-4-capa.jpg"
-                alt="Capa UltrAI Med — Teste Grátis por 3 Dias"
+                src="/assets/reels/print-4-capa.jpg?v=7d"
+                alt="Capa UltrAI Med — Teste Grátis por 7 Dias"
+                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
             </div>
@@ -1215,7 +1249,7 @@ export const ReelsKitPage: React.FC = () => {
               className="w-[360px] py-2.5 rounded-xl bg-teal-800 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
             >
               <Download className="w-4 h-4" />
-              <span>Print 9 — Capa Oficial / 3 Dias Grátis</span>
+              <span>Print 9 — Capa Oficial / 7 Dias Grátis</span>
             </button>
           </div>
         </div>
