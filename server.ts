@@ -167,6 +167,8 @@ interface ServerBillingSnapshot {
   currency?: BillingCurrency;
   month1Display?: string;
   monthlyDisplay?: string;
+  trialExtensionUsed?: boolean;
+  firstMonthDiscountApplied?: boolean;
 }
 
 interface LegacyStripePrices {
@@ -1022,6 +1024,10 @@ async function getStripeBillingStatusForUser(
       currency: cfg.currency,
       month1Display: formatCentsWithCurrency(displayMonth1Amount, cfg.currency, lang),
       monthlyDisplay: formatCentsWithCurrency(displayMonthlyAmount, cfg.currency, lang),
+      trialExtensionUsed: sub.metadata?.trialExtensionUsed === "true",
+      firstMonthDiscountApplied:
+        sub.metadata?.firstMonthDiscountApplied === "true" ||
+        Boolean(sub.discounts && sub.discounts.length > 0),
     };
     stripeBillingCache.set(params.uid, { snapshot, cachedAt: now });
     return snapshot;
@@ -2592,6 +2598,474 @@ async function startServer() {
             ? "No fue posible abrir el Portal de Clientes de Stripe en este momento."
             : "Não foi possível abrir o Portal de Assinaturas da Stripe neste momento.",
         });
+      }
+    }
+  );
+
+  // Trial-only in-app exit survey, +3 days extension & R$ 29.90 1st month save offers + email alert
+  const VALID_TRIAL_CANCEL_REASONS = new Set([
+    "no_time_to_test",
+    "price_too_high",
+    "missing_feature",
+    "ai_quality",
+    "prefer_current_flow",
+    "other",
+    "skipped",
+  ]);
+
+  const REASON_LABELS_PT: Record<string, string> = {
+    no_time_to_test: "Ainda não tive tempo de testar nos meus exames",
+    price_too_high: "O valor mensal ficou alto para mim",
+    missing_feature: "Senti falta de alguma especialidade ou recurso",
+    ai_quality: "O laudo ou a leitura da imagem não ficou como eu esperava",
+    prefer_current_flow: "Prefiro continuar no meu fluxo atual",
+    other: "Outro motivo",
+    skipped: "Pulou a pesquisa e cancelou direto",
+  };
+
+  const OUTCOME_LABELS_PT: Record<string, string> = {
+    canceled: "Cancelou o teste grátis (sem cobrança)",
+    accepted_extension_3d: "ACEITOU +3 dias grátis extras (retido!)",
+    accepted_discount_2990: "ACEITOU 1º mês por R$ 29,90 (retido!)",
+  };
+
+  const SAVE_COUPON_BRL_2990_ID = "ultrai_med_save_first_month_brl_2990";
+  const SAVE_COUPON_INTL_40_ID = "ultrai_med_save_first_month_intl_40";
+
+  const escapeEmailHtml = (raw: string): string =>
+    raw
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+  const sendTrialFeedbackEmail = async (payload: {
+    userName: string;
+    userEmail: string;
+    reason: string;
+    rating: number;
+    comment: string;
+    outcome: "canceled" | "accepted_extension_3d" | "accepted_discount_2990";
+    daysRemaining: number;
+  }): Promise<{ sent: boolean; configured: boolean }> => {
+    const resendKey = process.env.RESEND_API_KEY?.trim();
+    if (!resendKey) {
+      return { sent: false, configured: false };
+    }
+
+    const toEmail =
+      process.env.FEEDBACK_NOTIFY_EMAIL?.trim() || "paollalira@outlook.com";
+    const fromEmail =
+      process.env.FEEDBACK_FROM_EMAIL?.trim() || "UltrAI Med <onboarding@resend.dev>";
+
+    const safeName = payload.userName.replace(/[\r\n]+/g, " ").trim().slice(0, 120) || "Médico(a)";
+    const safeEmail = payload.userEmail.replace(/[\r\n]+/g, "").trim().slice(0, 160);
+    const reasonLabel = REASON_LABELS_PT[payload.reason] || payload.reason;
+    const outcomeLabel = OUTCOME_LABELS_PT[payload.outcome] || payload.outcome;
+    const starsStr =
+      payload.rating > 0
+        ? `${"★".repeat(payload.rating)}${"☆".repeat(5 - payload.rating)} (${payload.rating}/5)`
+        : "Não informada";
+    const commentText = payload.comment.trim() || "(Sem comentário adicional)";
+
+    const subject = "ULTRAI MED - Pesquisa de satisfação";
+
+    const html = `
+      <div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;line-height:1.5;">
+        <div style="background:#0f172a;color:#f8fafc;padding:18px 22px;border-radius:12px 12px 0 0;">
+          <h2 style="margin:0;font-size:17px;color:#22d3ee;">ULTRAI MED — Pesquisa de Satisfação</h2>
+          <p style="margin:6px 0 0;font-size:13px;color:#cbd5e1;">${escapeEmailHtml(outcomeLabel)}</p>
+        </div>
+        <div style="border:1px solid #e2e8f0;border-top:none;padding:20px 22px;border-radius:0 0 12px 12px;background:#ffffff;">
+          <p style="margin:0 0 10px;"><strong>Usuário:</strong> ${escapeEmailHtml(safeName)} (${escapeEmailHtml(safeEmail)})</p>
+          <p style="margin:0 0 10px;"><strong>Dias restantes no teste:</strong> ${payload.daysRemaining} dia(s)</p>
+          <p style="margin:0 0 10px;"><strong>Motivo principal:</strong> ${escapeEmailHtml(reasonLabel)}</p>
+          <p style="margin:0 0 10px;"><strong>Nota da experiência:</strong> ${escapeEmailHtml(starsStr)}</p>
+          <div style="margin-top:14px;padding:12px 14px;background:#f8fafc;border-left:4px solid #0891b2;border-radius:6px;">
+            <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:4px;">Comentário</div>
+            <div style="font-size:14px;color:#0f172a;white-space:pre-wrap;">${escapeEmailHtml(commentText)}</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    try {
+      const resp = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [toEmail],
+          subject,
+          html,
+        }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => "");
+        console.error("Resend email error:", resp.status, errText.slice(0, 200));
+        return { sent: false, configured: true };
+      }
+      return { sent: true, configured: true };
+    } catch (emailErr) {
+      console.error("Erro ao enviar email de pesquisa de cancelamento:", emailErr);
+      return { sent: false, configured: true };
+    }
+  };
+
+  const ensureSaveDiscountCoupon = async (
+    stripe: Stripe,
+    currency: string
+  ): Promise<string> => {
+    const isBrl = currency.toLowerCase() === "brl";
+    const couponId = isBrl ? SAVE_COUPON_BRL_2990_ID : SAVE_COUPON_INTL_40_ID;
+
+    try {
+      const existing = await stripe.coupons.retrieve(couponId);
+      if (existing && !("deleted" in existing && existing.deleted) && existing.valid) {
+        return existing.id;
+      }
+    } catch {
+      // Coupon not yet created — create it below
+    }
+
+    if (isBrl) {
+      const created = await stripe.coupons.create({
+        id: couponId,
+        amount_off: 2000,
+        currency: "brl",
+        duration: "once",
+        name: "UltrAI Med — 1º Mês por R$ 29,90",
+        metadata: {
+          app: "ultrai_med",
+          offerType: "trial_save_brl_2990_first_month",
+        },
+      });
+      return created.id;
+    }
+
+    const created = await stripe.coupons.create({
+      id: couponId,
+      percent_off: 40,
+      duration: "once",
+      name: "UltrAI Med — 40% OFF 1st Month",
+      metadata: {
+        app: "ultrai_med",
+        offerType: "trial_save_intl_40_first_month",
+      },
+    });
+    return created.id;
+  };
+
+  app.post(
+    "/api/billing/cancel-trial",
+    requireVerifiedFirebaseUser,
+    async (req: Request, res: Response) => {
+      const body = (req.body || {}) as {
+        language?: AppLang;
+        reason?: unknown;
+        rating?: unknown;
+        comment?: unknown;
+        name?: unknown;
+      };
+      const lang = getLang(body.language);
+      const authUser = res.locals.authUser as { uid: string; email?: string; name?: string };
+
+      const rawReason = typeof body.reason === "string" ? body.reason.trim() : "skipped";
+      const reason = VALID_TRIAL_CANCEL_REASONS.has(rawReason) ? rawReason : "other";
+      const parsedRating =
+        typeof body.rating === "number" && Number.isInteger(body.rating) && body.rating >= 0 && body.rating <= 5
+          ? body.rating
+          : 0;
+      const comment =
+        typeof body.comment === "string" ? body.comment.trim().slice(0, 500) : "";
+      const userName =
+        typeof body.name === "string" && body.name.trim()
+          ? body.name.trim().slice(0, 120)
+          : authUser.name || authUser.email || "Médico(a)";
+
+      if (isPublishableStripeKeyConfigured()) {
+        res.status(400).json({ error: getPublishableKeyErrorMessage(lang) });
+        return;
+      }
+
+      const stripe = getStripeClient();
+      if (!stripe) {
+        res.status(503).json({
+          error:
+            lang === "en"
+              ? "Stripe is not configured on the server yet."
+              : lang === "es"
+              ? "Stripe aún no está configurado en el servidor."
+              : "A Stripe ainda não está configurada no servidor.",
+        });
+        return;
+      }
+
+      try {
+        const customer = await findStripeCustomerByUid(stripe, authUser.uid, authUser.email);
+        if (!customer) {
+          res.status(404).json({
+            error:
+              lang === "en"
+                ? "No active free trial found for this account."
+                : lang === "es"
+                ? "No se encontró ninguna prueba gratis activa para esta cuenta."
+                : "Nenhum teste grátis ativo encontrado para esta conta.",
+          });
+          return;
+        }
+
+        const subs = await stripe.subscriptions.list({
+          customer: customer.id,
+          status: "trialing",
+          limit: 10,
+        });
+        const trialSub = subs.data.find((s) => s.status === "trialing");
+        if (!trialSub) {
+          res.status(400).json({
+            error:
+              lang === "en"
+                ? "This flow is only available during the 7-day free trial. Use the Stripe Portal to manage an active paid subscription."
+                : lang === "es"
+                ? "Este flujo solo está disponible durante la prueba gratis de 7 días. Usa el Portal de Stripe para gestionar una suscripción activa."
+                : "Esta opção está disponível apenas durante o período de teste grátis de 7 dias. Use o Portal da Stripe para gerenciar assinaturas pagas.",
+          });
+          return;
+        }
+
+        const trialEndMs = (trialSub.trial_end ?? Math.floor(Date.now() / 1000)) * 1000;
+        const daysRemaining = Math.max(0, Math.ceil((trialEndMs - Date.now()) / DAY_MS));
+
+        if (!trialSub.cancel_at_period_end) {
+          await stripe.subscriptions.update(trialSub.id, {
+            cancel_at_period_end: true,
+            cancellation_details: {
+              comment: `[${reason}] ${comment}`.trim().slice(0, 500),
+            },
+            metadata: {
+              ...trialSub.metadata,
+              trialCancelReason: reason,
+              trialCancelRating: String(parsedRating),
+            },
+          });
+        }
+
+        const emailResult = await sendTrialFeedbackEmail({
+          userName,
+          userEmail: authUser.email || "",
+          reason,
+          rating: parsedRating,
+          comment,
+          outcome: "canceled",
+          daysRemaining,
+        });
+
+        invalidateUserBillingCache(authUser.uid);
+        const updatedStatus = await getStripeBillingStatusForUser(stripe, {
+          uid: authUser.uid,
+          email: authUser.email,
+          forceRefresh: true,
+          lang,
+        });
+
+        res.json({
+          ok: true,
+          status: updatedStatus,
+          emailNotified: emailResult.sent,
+        });
+      } catch (err) {
+        console.error("Erro em /api/billing/cancel-trial:", err);
+        const { statusCode, message } = formatFriendlyStripeError(err, lang, "status");
+        res.status(statusCode).json({ error: message });
+      }
+    }
+  );
+
+  app.post(
+    "/api/billing/trial-save-offer",
+    requireVerifiedFirebaseUser,
+    async (req: Request, res: Response) => {
+      const body = (req.body || {}) as {
+        language?: AppLang;
+        offerType?: unknown;
+        reason?: unknown;
+        rating?: unknown;
+        comment?: unknown;
+        name?: unknown;
+      };
+      const lang = getLang(body.language);
+      const authUser = res.locals.authUser as { uid: string; email?: string; name?: string };
+
+      if (
+        body.offerType !== "extend_trial_3d" &&
+        body.offerType !== "discount_first_month_2990"
+      ) {
+        res.status(400).json({ error: "Oferta de retenção inválida." });
+        return;
+      }
+      const offerType = body.offerType;
+      const rawReason = typeof body.reason === "string" ? body.reason.trim() : "other";
+      const reason = VALID_TRIAL_CANCEL_REASONS.has(rawReason) ? rawReason : "other";
+      const parsedRating =
+        typeof body.rating === "number" && Number.isInteger(body.rating) && body.rating >= 0 && body.rating <= 5
+          ? body.rating
+          : 0;
+      const comment =
+        typeof body.comment === "string" ? body.comment.trim().slice(0, 500) : "";
+      const userName =
+        typeof body.name === "string" && body.name.trim()
+          ? body.name.trim().slice(0, 120)
+          : authUser.name || authUser.email || "Médico(a)";
+
+      if (isPublishableStripeKeyConfigured()) {
+        res.status(400).json({ error: getPublishableKeyErrorMessage(lang) });
+        return;
+      }
+
+      const stripe = getStripeClient();
+      if (!stripe) {
+        res.status(503).json({
+          error:
+            lang === "en"
+              ? "Stripe is not configured on the server yet."
+              : lang === "es"
+              ? "Stripe aún no está configurado en el servidor."
+              : "A Stripe ainda não está configurada no servidor.",
+        });
+        return;
+      }
+
+      try {
+        const customer = await findStripeCustomerByUid(stripe, authUser.uid, authUser.email);
+        if (!customer) {
+          res.status(404).json({
+            error:
+              lang === "en"
+                ? "No active free trial found for this account."
+                : lang === "es"
+                ? "No se encontró ninguna prueba gratis activa para esta cuenta."
+                : "Nenhum teste grátis ativo encontrado para esta conta.",
+          });
+          return;
+        }
+
+        const subs = await stripe.subscriptions.list({
+          customer: customer.id,
+          status: "trialing",
+          limit: 10,
+        });
+        const trialSub = subs.data.find((s) => s.status === "trialing" && !s.cancel_at_period_end);
+        if (!trialSub) {
+          res.status(400).json({
+            error:
+              lang === "en"
+                ? "This offer is only available during an active free trial."
+                : lang === "es"
+                ? "Esta oferta solo está disponible durante una prueba gratis activa."
+                : "Esta oferta está disponível apenas durante um teste grátis ativo.",
+          });
+          return;
+        }
+
+        const nowSec = Math.floor(Date.now() / 1000);
+        const currentTrialEndSec = trialSub.trial_end ?? nowSec;
+        const daysRemainingBefore = Math.max(
+          0,
+          Math.ceil((currentTrialEndSec * 1000 - Date.now()) / DAY_MS)
+        );
+
+        if (offerType === "extend_trial_3d") {
+          if (trialSub.metadata?.trialExtensionUsed === "true") {
+            res.status(409).json({
+              error:
+                lang === "en"
+                  ? "Your extra free days have already been applied to this trial."
+                  : lang === "es"
+                  ? "Los días gratis extra ya fueron aplicados a esta prueba."
+                  : "Os dias grátis extras já foram aplicados neste período de teste.",
+            });
+            return;
+          }
+
+          const newTrialEndSec = Math.max(nowSec, currentTrialEndSec) + 3 * 24 * 60 * 60;
+          await stripe.subscriptions.update(trialSub.id, {
+            trial_end: newTrialEndSec,
+            proration_behavior: "none",
+            metadata: {
+              ...trialSub.metadata,
+              trialExtensionUsed: "true",
+              trialSaveReason: reason,
+            },
+          });
+        } else {
+          if (
+            trialSub.metadata?.firstMonthDiscountApplied === "true" ||
+            (trialSub.discounts && trialSub.discounts.length > 0)
+          ) {
+            res.status(409).json({
+              error:
+                lang === "en"
+                  ? "A promotional discount is already applied to your subscription."
+                  : lang === "es"
+                  ? "Ya tienes un descuento promocional aplicado a tu suscripción."
+                  : "Já existe um desconto promocional aplicado à sua assinatura.",
+            });
+            return;
+          }
+
+          const subCurrency =
+            trialSub.currency ||
+            trialSub.items?.data?.[0]?.price?.currency ||
+            "brl";
+          const couponId = await ensureSaveDiscountCoupon(stripe, subCurrency);
+          await stripe.subscriptions.update(trialSub.id, {
+            discounts: [{ coupon: couponId }],
+            metadata: {
+              ...trialSub.metadata,
+              firstMonthDiscountApplied: "true",
+              trialSaveReason: reason,
+            },
+          });
+        }
+
+        const outcome =
+          offerType === "extend_trial_3d"
+            ? "accepted_extension_3d"
+            : "accepted_discount_2990";
+
+        const emailResult = await sendTrialFeedbackEmail({
+          userName,
+          userEmail: authUser.email || "",
+          reason,
+          rating: parsedRating,
+          comment,
+          outcome,
+          daysRemaining: daysRemainingBefore,
+        });
+
+        invalidateUserBillingCache(authUser.uid);
+        const updatedStatus = await getStripeBillingStatusForUser(stripe, {
+          uid: authUser.uid,
+          email: authUser.email,
+          forceRefresh: true,
+          lang,
+        });
+
+        res.json({
+          ok: true,
+          offerType,
+          status: updatedStatus,
+          emailNotified: emailResult.sent,
+        });
+      } catch (err) {
+        console.error("Erro em /api/billing/trial-save-offer:", err);
+        const { statusCode, message } = formatFriendlyStripeError(err, lang, "status");
+        res.status(statusCode).json({ error: message });
       }
     }
   );

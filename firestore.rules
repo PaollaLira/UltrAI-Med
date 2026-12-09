@@ -36,6 +36,16 @@ service cloud.firestore {
         && request.auth.uid == userId;
     }
 
+    function isOwnerAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          'paollalira.tech@gmail.com',
+          'paollalira@outlook.com',
+          'contato.ultraimed@gmail.com'
+        ];
+    }
+
     function isValidEventId(eventId) {
       return eventId is string
         && eventId.size() >= 16
@@ -67,6 +77,70 @@ service cloud.firestore {
         && data.eventType in ['button_click', 'app_installed']
         && data.buttonLocation in ['login_screen', 'top_bar', 'browser_event']
         && data.platform in ['android', 'ios', 'desktop', 'other']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCancellationFeedback(data) {
+      return data.keys().hasAll([
+          'feedbackId',
+          'uid',
+          'email',
+          'name',
+          'reason',
+          'rating',
+          'comment',
+          'outcome',
+          'daysRemaining',
+          'language',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'feedbackId',
+          'uid',
+          'email',
+          'name',
+          'reason',
+          'rating',
+          'comment',
+          'outcome',
+          'daysRemaining',
+          'language',
+          'createdAt'
+        ])
+        && isValidEventId(data.feedbackId)
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 160
+        && data.email == request.auth.token.email
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.reason in [
+          'no_time_to_test',
+          'price_too_high',
+          'missing_feature',
+          'ai_quality',
+          'prefer_current_flow',
+          'other',
+          'skipped'
+        ]
+        && data.rating is int
+        && data.rating >= 0
+        && data.rating <= 5
+        && data.comment is string
+        && data.comment.size() <= 500
+        && data.outcome in [
+          'canceled',
+          'accepted_extension_3d',
+          'accepted_discount_2990'
+        ]
+        && data.daysRemaining is int
+        && data.daysRemaining >= 0
+        && data.daysRemaining <= 30
+        && data.language in ['pt', 'en', 'es']
         && data.createdAt is timestamp;
     }
 
@@ -131,7 +205,7 @@ service cloud.firestore {
       allow list: if false;
       allow delete: if false;
 
-      // Client can create only their own initial 3-day trial profile (cannot self-activate or add system fields)
+      // Client can create only their own initial 7-day trial profile (cannot self-activate or add system fields)
       allow create: if isValidId(userId)
         && isVerifiedOwner(userId)
         && isValidUserProfile(incoming())
@@ -143,7 +217,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().trialEndsAt >= request.time + duration.value(2, 'd')
-        && incoming().trialEndsAt <= request.time + duration.value(3, 'd') + duration.value(2, 'h');
+        && incoming().trialEndsAt <= request.time + duration.value(7, 'd') + duration.value(2, 'h');
 
       // Action-based update pattern: immutable identity/trial fields; client cannot escalate subscriptionStatus to 'active'
       allow update: if isValidId(userId)
@@ -197,6 +271,19 @@ service cloud.firestore {
         && request.auth.token.email_verified == true
         && isValidInstallEvent(incoming())
         && incoming().eventId == eventId
+        && incoming().createdAt == request.time;
+    }
+
+    // Trial Cancellation Feedback: Verified users create immutable survey responses; only verified owner admins can read/list
+    match /trial_cancellation_feedback/{feedbackId} {
+      allow get: if isValidEventId(feedbackId) && isOwnerAdmin();
+      allow list: if isOwnerAdmin();
+      allow update, delete: if false;
+      allow create: if isValidEventId(feedbackId)
+        && isSignedIn()
+        && request.auth.token.email_verified == true
+        && isValidCancellationFeedback(incoming())
+        && incoming().feedbackId == feedbackId
         && incoming().createdAt == request.time;
     }
   }

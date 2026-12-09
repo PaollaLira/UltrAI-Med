@@ -21,7 +21,25 @@ export interface BillingStatusSnapshot {
   currency?: BillingCurrency;
   month1Display?: string;
   monthlyDisplay?: string;
+  trialExtensionUsed?: boolean;
+  firstMonthDiscountApplied?: boolean;
 }
+
+export type TrialCancelReason =
+  | 'no_time_to_test'
+  | 'price_too_high'
+  | 'missing_feature'
+  | 'ai_quality'
+  | 'prefer_current_flow'
+  | 'other'
+  | 'skipped';
+
+export type TrialCancelOutcome =
+  | 'canceled'
+  | 'accepted_extension_3d'
+  | 'accepted_discount_2990';
+
+export type TrialSaveOfferType = 'extend_trial_3d' | 'discount_first_month_2990';
 
 export interface PhysicianAccount {
   id: string;
@@ -50,6 +68,8 @@ export interface AuthSession {
   currency?: BillingCurrency;
   month1Display?: string;
   monthlyDisplay?: string;
+  trialExtensionUsed?: boolean;
+  firstMonthDiscountApplied?: boolean;
 }
 
 export interface ExpiredAccountPreview {

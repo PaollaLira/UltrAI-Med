@@ -43,7 +43,7 @@
         "trialEndsAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server-validated expiration timestamp for the 3-day free trial."
+          "description": "Server-validated expiration timestamp for the 7-day free trial."
         },
         "subscriptionPlan": {
           "type": "string",
@@ -138,6 +138,99 @@
         "platform",
         "createdAt"
       ]
+    },
+    "TrialCancellationFeedback": {
+      "title": "TrialCancellationFeedback",
+      "description": "Immutable satisfaction survey response recorded when a user initiates cancellation during the 7-day free trial (including whether a save offer was accepted).",
+      "type": "object",
+      "properties": {
+        "feedbackId": {
+          "type": "string",
+          "description": "Unique feedback document ID matching the path variable.",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Verified Firebase Authentication UID of the submitting user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the submitting user.",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the physician or medical student.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "no_time_to_test",
+            "price_too_high",
+            "missing_feature",
+            "ai_quality",
+            "prefer_current_flow",
+            "other",
+            "skipped"
+          ],
+          "description": "Selected primary reason for canceling during the 7-day free trial."
+        },
+        "rating": {
+          "type": "number",
+          "description": "Optional 1 to 5 star satisfaction rating (0 when omitted)."
+        },
+        "comment": {
+          "type": "string",
+          "description": "Optional brief open-ended feedback from the user.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "canceled",
+            "accepted_extension_3d",
+            "accepted_discount_2990"
+          ],
+          "description": "Whether the trial was canceled or saved via +3 days extension or R$ 29.90 first-month discount."
+        },
+        "daysRemaining": {
+          "type": "number",
+          "description": "Number of trial days remaining when the user opened the cancellation survey."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["pt", "en", "es"],
+          "description": "UI language active when the feedback was submitted."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the feedback was recorded."
+        }
+      },
+      "required": [
+        "feedbackId",
+        "uid",
+        "email",
+        "name",
+        "reason",
+        "rating",
+        "comment",
+        "outcome",
+        "daysRemaining",
+        "language",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -152,6 +245,12 @@
         "$ref": "#/entities/InstallEvent"
       },
       "description": "Write-only install button click and confirmed PWA installation log viewable directly in the Firebase Console."
+    },
+    "/trial_cancellation_feedback/{feedbackId}": {
+      "schema": {
+        "$ref": "#/entities/TrialCancellationFeedback"
+      },
+      "description": "Immutable 7-day trial cancellation survey feedback. Verified signed-in users can create their own feedback once; only the verified app owner can read/list responses."
     }
   }
 }

@@ -32,6 +32,8 @@ import {
   PhysicianAccount,
   RegisterResult,
   SubscriptionStatus,
+  TrialCancelReason,
+  TrialSaveOfferType,
 } from '../types/auth';
 
 const PENDING_PROFILE_PREFIX = 'ultrai_med_pending_profile_v1_';
@@ -656,6 +658,8 @@ class AuthService {
       currency: billing?.currency,
       month1Display: billing?.month1Display,
       monthlyDisplay: billing?.monthlyDisplay,
+      trialExtensionUsed: billing?.trialExtensionUsed,
+      firstMonthDiscountApplied: billing?.firstMonthDiscountApplied,
     };
   }
 
@@ -1005,6 +1009,166 @@ class AuthService {
           'Erro de conexão ao acessar o portal da Stripe.',
           'Network error while opening Stripe portal.',
           'Error de conexión al abrir el portal de Stripe.'
+        ),
+      };
+    }
+  }
+
+  public async cancelTrialWithFeedback(params: {
+    reason: TrialCancelReason;
+    rating: number;
+    comment: string;
+    name?: string;
+    lang?: AppLanguage;
+  }): Promise<
+    | { ok: true; status: BillingStatusSnapshot; emailNotified: boolean }
+    | { ok: false; message: string }
+  > {
+    const lang = params.lang || 'pt';
+    const token = await this.getIdToken();
+    if (!token) {
+      return {
+        ok: false,
+        message: tr(
+          lang,
+          'Sua sessão expirou. Faça login novamente.',
+          'Your session expired. Please sign in again.',
+          'Su sesión expiró. Inicie sesión nuevamente.'
+        ),
+      };
+    }
+
+    try {
+      const res = await fetch('/api/billing/cancel-trial', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          language: lang,
+          reason: params.reason,
+          rating: params.rating,
+          comment: params.comment.slice(0, 500),
+          name: params.name,
+        }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        status?: BillingStatusSnapshot;
+        emailNotified?: boolean;
+        error?: string;
+      };
+
+      if (!res.ok || !data.status) {
+        return {
+          ok: false,
+          message:
+            data.error ||
+            tr(
+              lang,
+              'Não foi possível cancelar o teste grátis agora. Tente novamente.',
+              'Unable to cancel your free trial right now. Please try again.',
+              'No fue posible cancelar su prueba gratis ahora. Inténtelo de nuevo.'
+            ),
+        };
+      }
+
+      return {
+        ok: true,
+        status: data.status,
+        emailNotified: Boolean(data.emailNotified),
+      };
+    } catch {
+      return {
+        ok: false,
+        message: tr(
+          lang,
+          'Erro de conexão ao cancelar o teste grátis.',
+          'Network error while canceling your free trial.',
+          'Error de conexión al cancelar la prueba gratis.'
+        ),
+      };
+    }
+  }
+
+  public async applyTrialSaveOffer(params: {
+    offerType: TrialSaveOfferType;
+    reason: TrialCancelReason;
+    rating: number;
+    comment: string;
+    name?: string;
+    lang?: AppLanguage;
+  }): Promise<
+    | { ok: true; offerType: TrialSaveOfferType; status: BillingStatusSnapshot; emailNotified: boolean }
+    | { ok: false; message: string }
+  > {
+    const lang = params.lang || 'pt';
+    const token = await this.getIdToken();
+    if (!token) {
+      return {
+        ok: false,
+        message: tr(
+          lang,
+          'Sua sessão expirou. Faça login novamente.',
+          'Your session expired. Please sign in again.',
+          'Su sesión expiró. Inicie sesión nuevamente.'
+        ),
+      };
+    }
+
+    try {
+      const res = await fetch('/api/billing/trial-save-offer', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          language: lang,
+          offerType: params.offerType,
+          reason: params.reason,
+          rating: params.rating,
+          comment: params.comment.slice(0, 500),
+          name: params.name,
+        }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        offerType?: TrialSaveOfferType;
+        status?: BillingStatusSnapshot;
+        emailNotified?: boolean;
+        error?: string;
+      };
+
+      if (!res.ok || !data.status) {
+        return {
+          ok: false,
+          message:
+            data.error ||
+            tr(
+              lang,
+              'Não foi possível aplicar o benefício agora. Tente novamente.',
+              'Unable to apply this offer right now. Please try again.',
+              'No fue posible aplicar el beneficio ahora. Inténtelo de nuevo.'
+            ),
+        };
+      }
+
+      return {
+        ok: true,
+        offerType: data.offerType || params.offerType,
+        status: data.status,
+        emailNotified: Boolean(data.emailNotified),
+      };
+    } catch {
+      return {
+        ok: false,
+        message: tr(
+          lang,
+          'Erro de conexão ao aplicar o benefício.',
+          'Network error while applying the offer.',
+          'Error de conexión al aplicar el beneficio.'
         ),
       };
     }

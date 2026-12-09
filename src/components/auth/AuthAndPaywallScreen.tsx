@@ -36,6 +36,7 @@ import {
   ExpiredAccountPreview,
 } from '../../types/auth';
 import { PWAInstallButton } from '../common/PWAInstallButton';
+import { TrialCancellationSurveyModal } from './TrialCancellationSurveyModal';
 
 export type AuthViewMode =
   | 'login'
@@ -57,6 +58,7 @@ interface AuthAndPaywallScreenProps {
   initialPaymentNotice?: string | null;
   initialLoginNotice?: string | null;
   onCancelUpgrade?: () => void;
+  previewMode?: boolean;
 }
 
 export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
@@ -72,6 +74,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
   initialPaymentNotice = null,
   initialLoginNotice = null,
   onCancelUpgrade,
+  previewMode = false,
 }) => {
   const { lang, toggleLang, t } = useLanguage();
   const tr = (pt: string, en: string, es: string) =>
@@ -188,6 +191,8 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
   const [pendingCheckoutSessionId, setPendingCheckoutSessionId] = useState<string | null>(null);
   const [portalUrl, setPortalUrl] = useState<string | null>(null);
   const [isBillingActionLoading, setIsBillingActionLoading] = useState(false);
+  const [isTrialCancelModalOpen, setIsTrialCancelModalOpen] = useState(false);
+  const [activeSession, setActiveSession] = useState<AuthSession | null>(existingSession ?? null);
   const [paymentFeedback, setPaymentFeedback] = useState<{
     type: 'info' | 'error' | 'success';
     text: string;
@@ -195,9 +200,13 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
     initialPaymentNotice ? { type: 'info', text: initialPaymentNotice } : null
   );
 
+  useEffect(() => {
+    setActiveSession(existingSession ?? null);
+  }, [existingSession]);
+
   // Automatic region & currency selection (respects existing Stripe region if already bound)
   const effectiveRegion =
-    existingSession?.region ?? billingStatus?.region ?? detectDefaultBillingRegion(lang);
+    activeSession?.region ?? billingStatus?.region ?? detectDefaultBillingRegion(lang);
 
   useEffect(() => {
     if (initialExpiredAccount?.billingStatus) {
@@ -512,6 +521,17 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
   };
 
   const handleOpenStripePortal = async () => {
+    if (previewMode) {
+      setPaymentFeedback({
+        type: 'info',
+        text: tr(
+          'Modo prévia: em produção este botão abre o Portal Seguro da Stripe para trocar cartão ou baixar faturas.',
+          'Preview mode: in production this button opens the Stripe Customer Portal to update cards or download invoices.',
+          'Modo vista previa: en producción este botón abre el Portal de Stripe para actualizar tarjeta o facturas.'
+        ),
+      });
+      return;
+    }
     setPaymentFeedback(null);
     setPortalUrl(null);
     setIsBillingActionLoading(true);
@@ -1280,40 +1300,59 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                   </div>
                 )}
 
-                {existingSession ? (() => {
+                {activeSession ? (() => {
                   const activePricing = getRegionPricingDisplay(effectiveRegion, lang);
-                  const activeMonth1 = existingSession.month1Display || activePricing.monthlyDisplay;
-                  const activeMonthly = existingSession.monthlyDisplay || activePricing.monthlyDisplay;
+                  const activeMonth1 = activeSession.month1Display || activePricing.monthlyDisplay;
+                  const activeMonthly = activeSession.monthlyDisplay || activePricing.monthlyDisplay;
                   const isLegacyStepPlan =
-                    Boolean(existingSession.month1Display && existingSession.monthlyDisplay) &&
-                    existingSession.month1Display !== existingSession.monthlyDisplay;
+                    Boolean(activeSession.month1Display && activeSession.monthlyDisplay) &&
+                    activeSession.month1Display !== activeSession.monthlyDisplay;
+                  const canShowTrialCancelSurvey =
+                    activeSession.subscriptionStatus === 'trial' && !activeSession.cancelAtPeriodEnd;
 
                   return (
-                  /* SUBSCRIPTION ACTIVE / TRIALING: MANAGE OR CANCEL VIA STRIPE PORTAL */
+                  /* SUBSCRIPTION ACTIVE / TRIALING: MANAGE OR CANCEL */
                   <div className="space-y-3.5">
                     <div className="p-4 rounded-xl border border-teal-200 dark:border-cyan-800/60 bg-teal-50/70 dark:bg-teal-950/40 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-bold uppercase tracking-wide text-teal-800 dark:text-cyan-300">
-                          {existingSession.subscriptionStatus === 'trial'
+                          {activeSession.subscriptionStatus === 'trial'
                             ? tr('Teste Grátis Ativo', 'Free Trial Active', 'Prueba Gratis Activa')
-                            : existingSession.billingPhase === 'month1_activation' && isLegacyStepPlan
+                            : activeSession.billingPhase === 'month1_activation' && isLegacyStepPlan
                               ? tr('Assinatura Ativa · 1º Mês', 'Active Subscription · Month 1', 'Suscripción Activa · 1er Mes')
                               : tr('Assinatura Mensal Ativa', 'Monthly Subscription Active', 'Suscripción Mensual Activa')}
                         </span>
                         <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-white dark:bg-slate-800 text-teal-800 dark:text-cyan-300 border border-teal-200 dark:border-slate-700">
-                          {existingSession.daysRemaining}{' '}
+                          {activeSession.daysRemaining}{' '}
                           {tr('dia(s)', 'day(s)', 'día(s)')}
                         </span>
                       </div>
 
+                      {(activeSession.trialExtensionUsed || activeSession.firstMonthDiscountApplied) && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {activeSession.trialExtensionUsed && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                              {tr('+3 dias grátis aplicados', '+3 extra free days active', '+3 días gratis aplicados')}
+                            </span>
+                          )}
+                          {activeSession.firstMonthDiscountApplied && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                              {!activeSession.currency || activeSession.currency === 'brl'
+                                ? tr('1º mês por R$ 29,90 ativo', '1st month R$ 29.90 active', '1er mes R$ 29,90 activo')
+                                : tr('40% OFF no 1º mês ativo', '40% OFF 1st month active', '40% OFF 1er mes activo')}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
                       <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                        {existingSession.cancelAtPeriodEnd
+                        {activeSession.cancelAtPeriodEnd
                           ? tr(
                               'Cancelamento já agendado: seu acesso continua liberado até o fim do período atual, sem novas cobranças.',
                               'Cancellation scheduled: your access remains active until the end of the current period with no further charges.',
                               'Cancelación programada: su acceso sigue activo hasta el fin del período actual, sin nuevos cobros.'
                             )
-                          : existingSession.subscriptionStatus === 'trial'
+                          : activeSession.subscriptionStatus === 'trial'
                             ? isLegacyStepPlan
                               ? tr(
                                   `Seu plano promocional está garantido: após o teste grátis, a cobrança do 1º mês será ${activeMonth1} e a partir do 2º mês passa para ${activeMonthly}/mês. Cancele abaixo se não quiser continuar.`,
@@ -1325,7 +1364,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                                   `During your 7-day free trial you have up to 5 reports/day and 20 chat messages/day. At the end of day 7, your monthly plan continues at ${activeMonthly}/mo with full quota. Cancel in 1 click below before the trial ends if you do not wish to continue.`,
                                   `Durante tus 7 días gratis cuentas con hasta 5 informes/día y 20 mensajes en el chat/día. Al finalizar el 7º día, tu plan mensual continúa por ${activeMonthly}/mes con cuota completa. Cancela en 1 clic abajo antes de que termine si no deseas continuar.`
                                 )
-                            : existingSession.billingPhase === 'month1_activation' && isLegacyStepPlan
+                            : activeSession.billingPhase === 'month1_activation' && isLegacyStepPlan
                               ? tr(
                                   `Seu plano original foi mantido: você está no 1º mês (${activeMonth1}) e a partir do 2º mês a renovação automática passa para ${activeMonthly}/mês.`,
                                   `Your original plan is preserved: you are in Month 1 (${activeMonth1}) and renewal shifts to ${activeMonthly}/mo from Month 2 onward.`,
@@ -1338,12 +1377,12 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                                 )}
                       </p>
 
-                      {existingSession.currentPeriodEnd && (
+                      {activeSession.currentPeriodEnd && (
                         <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 pt-1">
                           <CalendarClock className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400 shrink-0" />
                           <span>
                             {tr('Próxima data de ciclo:', 'Current cycle ends:', 'Fin del ciclo actual:')}{' '}
-                            {new Date(existingSession.currentPeriodEnd).toLocaleDateString(
+                            {new Date(activeSession.currentPeriodEnd).toLocaleDateString(
                               lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'pt-BR'
                             )}
                           </span>
@@ -1357,7 +1396,9 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                         className={`p-3 rounded-xl border text-xs ${
                           paymentFeedback.type === 'error'
                             ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300'
-                            : 'bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800 text-teal-900 dark:text-cyan-200'
+                            : paymentFeedback.type === 'success'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                              : 'bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800 text-teal-900 dark:text-cyan-200'
                         }`}
                       >
                         {paymentFeedback.text}
@@ -1376,15 +1417,38 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                         <>
                           <CreditCard className="w-4 h-4 text-cyan-300" />
                           <span>
-                            {tr(
-                              'Gerenciar / Cancelar Assinatura',
-                              'Manage / Cancel Subscription',
-                              'Gestionar / Cancelar Suscripción'
-                            )}
+                            {canShowTrialCancelSurvey
+                              ? tr(
+                                  'Gerenciar Cartão e Faturas (Stripe)',
+                                  'Manage Card & Invoices (Stripe)',
+                                  'Gestionar Tarjeta y Facturas (Stripe)'
+                                )
+                              : tr(
+                                  'Gerenciar / Cancelar Assinatura',
+                                  'Manage / Cancel Subscription',
+                                  'Gestionar / Cancelar Suscripción'
+                                )}
                           </span>
                         </>
                       )}
                     </button>
+
+                    {canShowTrialCancelSurvey && (
+                      <button
+                        type="button"
+                        disabled={isBillingActionLoading}
+                        onClick={() => setIsTrialCancelModalOpen(true)}
+                        className="w-full py-2.5 px-4 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 hover:bg-rose-100/80 dark:bg-rose-950/30 dark:hover:bg-rose-950/50 text-rose-700 dark:text-rose-300 font-semibold text-xs flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                      >
+                        <span>
+                          {tr(
+                            'Cancelar Teste Grátis',
+                            'Cancel Free Trial',
+                            'Cancelar Prueba Gratis'
+                          )}
+                        </span>
+                      </button>
+                    )}
 
                     {portalUrl && (
                       <div className="space-y-2 p-3 rounded-xl border border-teal-300 dark:border-cyan-700 bg-teal-50/70 dark:bg-teal-950/30">
@@ -1650,6 +1714,21 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
         </div>
       </main>
       <SupportFooter variant="auth" />
+      {activeSession && (
+        <TrialCancellationSurveyModal
+          isOpen={isTrialCancelModalOpen}
+          session={activeSession}
+          previewMode={previewMode}
+          onClose={() => setIsTrialCancelModalOpen(false)}
+          onSessionUpdated={(updatedSession, bannerMessage) => {
+            setActiveSession(updatedSession);
+            setPaymentFeedback({ type: 'success', text: bannerMessage });
+            if (!previewMode) {
+              onAuthenticated(updatedSession);
+            }
+          }}
+        />
+      )}
     </div>
   );
 };
