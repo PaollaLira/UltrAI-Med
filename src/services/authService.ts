@@ -46,10 +46,16 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const TRIAL_DAYS = 7;
 
 const PRO_MULTI_DEVICE_PILOT_EMAILS = new Set(['paollalira@outlook.com']);
+const CLINIC_ACCESS_EMAILS = new Set(['paollalira@outlook.com']);
 const PRO_TIMED_TRIAL_EXPIRY_MS: Record<string, number> = {
   'mifacanha@hotmail.com': Date.parse('2026-12-14T15:30:00Z'),
   'paollalira.tech@gmail.com': Date.parse('2026-12-14T15:30:00Z'),
 };
+
+export function isClinicAccessEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return CLINIC_ACCESS_EMAILS.has(email.trim().toLowerCase());
+}
 
 interface ProGrantInfo {
   active: boolean;
@@ -379,7 +385,10 @@ class AuthService {
       if (Date.now() - parsed.cachedAt > SESSION_CACHE_MAX_AGE_MS) {
         return null;
       }
-      return parsed.session;
+      return {
+        ...parsed.session,
+        clinicAccessEnabled: isClinicAccessEmail(parsed.session.email),
+      };
     } catch {
       return null;
     }
@@ -784,6 +793,7 @@ class AuthService {
       firstMonthDiscountApplied: billing?.firstMonthDiscountApplied,
       planTier,
       multiDeviceSyncEnabled,
+      clinicAccessEnabled: isClinicAccessEmail(account.email),
       deviceSlot: detectCurrentDeviceSlot(),
     };
   }

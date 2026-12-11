@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import { StandardizedRadiologyReport } from '../types/report';
 import { Patient } from '../types/patient';
 import { UltrasoundExam } from '../types/ultrasound';
+import { ClinicBranding } from '../types/clinic';
 import { AppLanguage } from '../i18n/translations';
 
 /**
@@ -51,6 +52,35 @@ async function normalizeImageToJpeg(
   });
 }
 
+async function normalizeLogoToJpeg(
+  imageDataUrl: string
+): Promise<{ jpegDataUrl: string; width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || img.width || 300;
+      canvas.height = img.naturalHeight || img.height || 120;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(null);
+        return;
+      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve({
+        jpegDataUrl: canvas.toDataURL('image/jpeg', 0.92),
+        width: canvas.width,
+        height: canvas.height,
+      });
+    };
+    img.onerror = () => resolve(null);
+    img.src = imageDataUrl;
+  });
+}
+
 function slugifyName(name: string): string {
   return name
     .normalize('NFD')
@@ -79,20 +109,41 @@ function formatBirthDateForPdf(
   return birthDate;
 }
 
+export interface ExportReportPdfParams {
+  report: StandardizedRadiologyReport;
+  patient: Patient;
+  physicianName: string;
+  physicianCRM: string;
+  isStudent?: boolean;
+  imageDataUrl?: string | null;
+  imageDataUrls?: string[];
+  lang?: AppLanguage;
+  clinicBranding?: ClinicBranding | null;
+}
+
 export class PdfReportService {
   /**
    * Exporta o laudo completo em PDF A4 (com a imagem ecográfica anexada, caso exista).
    */
-  public static async exportReportToPdf(params: {
-    report: StandardizedRadiologyReport;
-    patient: Patient;
-    physicianName: string;
-    physicianCRM: string;
-    isStudent?: boolean;
-    imageDataUrl?: string | null;
-    imageDataUrls?: string[];
-    lang?: AppLanguage;
-  }): Promise<void> {
+  public static async exportReportToPdf(params: ExportReportPdfParams): Promise<void> {
+    const { doc, fileName } = await this.createReportPdfDocument(params);
+    doc.save(fileName);
+  }
+
+  /**
+   * Gera o laudo completo em PDF A4 como Blob (para envio ao Google Drive da clínica).
+   */
+  public static async buildReportPdfBlob(
+    params: ExportReportPdfParams
+  ): Promise<{ blob: Blob; fileName: string }> {
+    const { doc, fileName } = await this.createReportPdfDocument(params);
+    const blob = doc.output('blob');
+    return { blob, fileName };
+  }
+
+  private static async createReportPdfDocument(
+    params: ExportReportPdfParams
+  ): Promise<{ doc: jsPDF; fileName: string }> {
     const {
       report,
       patient,
@@ -102,6 +153,7 @@ export class PdfReportService {
       imageDataUrl,
       imageDataUrls,
       lang = 'pt',
+      clinicBranding,
     } = params;
     const allImageUrls = (
       Array.isArray(imageDataUrls) && imageDataUrls.length > 0
@@ -237,53 +289,150 @@ export class PdfReportService {
     // ========================
     doc.setFillColor(...TEAL);
     doc.rect(marginX, cursorY, contentWidth, 1.5, 'F');
-    cursorY += 6;
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(...TEAL);
-    doc.text(
-      tr(
-        lang,
-        'CENTRO DE DIAGNÓSTICO POR IMAGEM',
-        'DIAGNOSTIC IMAGING CENTER',
-        'CENTRO DE DIAGNÓSTICO POR IMAGEN'
-      ),
-      marginX,
-      cursorY
-    );
+    cursorY += 5.5;
 
     const examDateFormatted = new Date(report.createdAt).toLocaleDateString(
       locale
     );
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(...SLATE_500);
-    doc.text(
-      sanitizeForPdf(
-        `${tr(lang, 'Emissão', 'Issued', 'Emisión')}: ${examDateFormatted}`
-      ),
-      pageWidth - marginX,
-      cursorY,
-      { align: 'right' }
-    );
-    cursorY += 6;
+    const hasClinicBranding = Boolean(clinicBranding && clinicBranding.name?.trim());
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(15);
-    doc.setTextColor(...SLATE_900);
-    doc.text(
-      tr(
-        lang,
-        'Laudo Médico de Ultrassonografia',
-        'Diagnostic Ultrasound Medical Report',
-        'Informe Médico de Ultrasonografía'
-      ),
-      marginX,
-      cursorY
-    );
-    cursorY += 5.5;
+    if (hasClinicBranding && clinicBranding) {
+      let textOffsetX = marginX;
+      let logoBottomY = cursorY;
+
+      if (clinicBranding.logoDataUrl) {
+        const normalizedLogo = await normalizeLogoToJpeg(clinicBranding.logoDataUrl);
+        if (normalizedLogo) {
+          const maxLogoW = 34;
+          const maxLogoH = 14;
+          const ratio = Math.min(
+            maxLogoW / normalizedLogo.width,
+            maxLogoH / normalizedLogo.height
+          );
+          const logoW = normalizedLogo.width * ratio;
+          const logoH = normalizedLogo.height * ratio;
+          doc.addImage(
+            normalizedLogo.jpegDataUrl,
+            'JPEG',
+            marginX,
+            cursorY - 1,
+            logoW,
+            logoH
+          );
+          textOffsetX = marginX + logoW + 4;
+          logoBottomY = cursorY - 1 + logoH;
+        }
+      }
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.setTextColor(...TEAL);
+      doc.text(
+        sanitizeForPdf(clinicBranding.name.trim()),
+        textOffsetX,
+        cursorY + 3
+      );
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...SLATE_500);
+      doc.text(
+        sanitizeForPdf(
+          `${tr(lang, 'Emissão', 'Issued', 'Emisión')}: ${examDateFormatted}`
+        ),
+        pageWidth - marginX,
+        cursorY + 3,
+        { align: 'right' }
+      );
+
+      const clinicMetaParts: string[] = [];
+      if (clinicBranding.address?.trim()) clinicMetaParts.push(clinicBranding.address.trim());
+      if (clinicBranding.phone?.trim()) clinicMetaParts.push(clinicBranding.phone.trim());
+      if (clinicBranding.cnpj?.trim()) clinicMetaParts.push(`CNPJ: ${clinicBranding.cnpj.trim()}`);
+
+      let metaBottomY = cursorY + 6;
+      if (clinicMetaParts.length > 0) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.8);
+        doc.setTextColor(...SLATE_500);
+        const maxMetaW = pageWidth - marginX - textOffsetX;
+        const metaLines = doc.splitTextToSize(
+          sanitizeForPdf(clinicMetaParts.join('  |  ')),
+          Math.max(40, maxMetaW)
+        ) as string[];
+        let metaY = cursorY + 7.2;
+        for (const line of metaLines.slice(0, 2)) {
+          doc.text(line, textOffsetX, metaY);
+          metaY += 3.5;
+        }
+        metaBottomY = metaY;
+      }
+
+      cursorY = Math.max(logoBottomY, metaBottomY) + 3.5;
+      doc.setDrawColor(...BORDER_GRAY);
+      doc.setLineWidth(0.25);
+      doc.line(marginX, cursorY, pageWidth - marginX, cursorY);
+      cursorY += 5.5;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(14);
+      doc.setTextColor(...SLATE_900);
+      doc.text(
+        tr(
+          lang,
+          'Laudo Médico de Ultrassonografia',
+          'Diagnostic Ultrasound Medical Report',
+          'Informe Médico de Ultrasonografía'
+        ),
+        marginX,
+        cursorY
+      );
+      cursorY += 5.5;
+    } else {
+      cursorY += 0.5;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(...TEAL);
+      doc.text(
+        tr(
+          lang,
+          'CENTRO DE DIAGNÓSTICO POR IMAGEM',
+          'DIAGNOSTIC IMAGING CENTER',
+          'CENTRO DE DIAGNÓSTICO POR IMAGEN'
+        ),
+        marginX,
+        cursorY
+      );
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...SLATE_500);
+      doc.text(
+        sanitizeForPdf(
+          `${tr(lang, 'Emissão', 'Issued', 'Emisión')}: ${examDateFormatted}`
+        ),
+        pageWidth - marginX,
+        cursorY,
+        { align: 'right' }
+      );
+      cursorY += 6;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(15);
+      doc.setTextColor(...SLATE_900);
+      doc.text(
+        tr(
+          lang,
+          'Laudo Médico de Ultrassonografia',
+          'Diagnostic Ultrasound Medical Report',
+          'Informe Médico de Ultrasonografía'
+        ),
+        marginX,
+        cursorY
+      );
+      cursorY += 5.5;
+    }
 
     // Destaque do Exame Realizado
     const examTitleLines = doc.splitTextToSize(
@@ -715,8 +864,9 @@ export class PdfReportService {
     const safeName = slugifyName(patient.name || 'Paciente');
     const datePart = new Date(report.createdAt).toISOString().slice(0, 10);
     const prefix = tr(lang, 'Laudo_USG', 'USG_Report', 'Informe_USG');
+    const fileName = `${prefix}_${safeName}_${datePart}.pdf`;
 
-    doc.save(`${prefix}_${safeName}_${datePart}.pdf`);
+    return { doc, fileName };
   }
 
   /**

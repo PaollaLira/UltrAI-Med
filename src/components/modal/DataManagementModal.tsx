@@ -6,6 +6,7 @@ import { Patient } from '../../types/patient';
 import { UltrasoundExam, getExamImages } from '../../types/ultrasound';
 import { StandardizedRadiologyReport } from '../../types/report';
 import { AuthSession } from '../../types/auth';
+import { ClinicBranding } from '../../types/clinic';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
   Database,
@@ -32,6 +33,7 @@ interface DataManagementModalProps {
   activeImageDataUrl?: string | null;
   activeImageDataUrls?: string[];
   session?: AuthSession | null;
+  clinicBranding?: ClinicBranding | null;
 }
 
 export const DataManagementModal: React.FC<DataManagementModalProps> = ({
@@ -46,6 +48,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
   activeImageDataUrl,
   activeImageDataUrls,
   session,
+  clinicBranding,
 }) => {
   const { lang, t } = useLanguage();
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -91,6 +94,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
       imageDataUrl: activeImageDataUrl || resolvedImages[0],
       imageDataUrls: resolvedImages,
       lang,
+      clinicBranding,
     });
     setStatusMsg(`${t.dataModal.okPdf} ${activePatient.name}.`);
     setIsSuccess(true);

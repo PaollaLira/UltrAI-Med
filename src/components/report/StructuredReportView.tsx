@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { StandardizedRadiologyReport } from '../../types/report';
 import { Patient } from '../../types/patient';
 import { AuthSession } from '../../types/auth';
+import { ClinicBranding } from '../../types/clinic';
 import { PdfReportService } from '../../services/pdfReportService';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
@@ -27,6 +28,7 @@ interface StructuredReportViewProps {
   imageDataUrls?: string[];
   onUpdateReport?: (updated: StandardizedRadiologyReport) => void;
   justGenerated?: boolean;
+  clinicBranding?: ClinicBranding | null;
 }
 
 export const StructuredReportView: React.FC<StructuredReportViewProps> = ({
@@ -37,6 +39,7 @@ export const StructuredReportView: React.FC<StructuredReportViewProps> = ({
   imageDataUrls,
   onUpdateReport,
   justGenerated = false,
+  clinicBranding,
 }) => {
   const { lang, t } = useLanguage();
   const locale = lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'pt-BR';
@@ -202,6 +205,7 @@ Laudo emitido com suporte do UltrAI Med (Diretrizes Internacionais de Ultrassono
       imageDataUrl: attachedImages[0] || imageDataUrl,
       imageDataUrls: attachedImages,
       lang,
+      clinicBranding,
     });
     setPdfExported(true);
     setTimeout(() => setPdfExported(false), 2500);
@@ -320,6 +324,36 @@ Laudo emitido com suporte do UltrAI Med (Diretrizes Internacionais de Ultrassono
       <div className="p-5 sm:p-8 space-y-6 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-sans">
         {/* Document Header */}
         <div className="border-b border-slate-200 dark:border-slate-700 pb-4 space-y-3">
+          {clinicBranding?.name && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-3 min-w-0">
+                {clinicBranding.logoDataUrl && (
+                  <img
+                    src={clinicBranding.logoDataUrl}
+                    alt={clinicBranding.name}
+                    className="h-10 max-w-[140px] object-contain rounded bg-white p-1 border border-slate-200 dark:border-slate-700 shrink-0"
+                  />
+                )}
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-teal-900 dark:text-cyan-300 truncate">
+                    {clinicBranding.name}
+                  </p>
+                  {(clinicBranding.address || clinicBranding.phone || clinicBranding.cnpj) && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {[
+                        clinicBranding.address,
+                        clinicBranding.phone,
+                        clinicBranding.cnpj ? `CNPJ ${clinicBranding.cnpj}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <span className="text-[10px] uppercase font-bold tracking-widest text-teal-800 dark:text-cyan-400 block">

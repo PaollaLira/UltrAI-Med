@@ -337,6 +337,535 @@
         "updatedAt",
         "expiresAt"
       ]
+    },
+    "ClinicProfile": {
+      "title": "ClinicProfile",
+      "description": "Ultrasound clinic institutional settings, logo branding, exam rooms, and medical roster for UltrAI Med Clínica (strictly gated to paollalira@outlook.com).",
+      "type": "object",
+      "properties": {
+        "clinicId": {
+          "type": "string",
+          "description": "Deterministic clinic document ID (clinic-<ownerUid>).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Verified Firebase Authentication UID owning this clinic workspace.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Clinic display name shown in the sidebar and PDF report headers.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "cnpj": {
+          "type": "string",
+          "description": "Clinic tax registration ID (CNPJ).",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "address": {
+          "type": "string",
+          "description": "Clinic street address shown in institutional PDF headers.",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "phone": {
+          "type": "string",
+          "description": "Clinic contact phone number.",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "logoDataUrl": {
+          "type": "string",
+          "description": "Compressed data URL of the clinic logo for PDF letterhead branding.",
+          "minLength": 0,
+          "maxLength": 180000
+        },
+        "rooms": {
+          "type": "array",
+          "description": "Bounded list (max 12) of ultrasound exam room names."
+        },
+        "doctors": {
+          "type": "array",
+          "description": "Bounded list (max 25) of clinic physicians ({ id, name, crm, repasseType, repasseValue })."
+        },
+        "examPrices": {
+          "type": "object",
+          "description": "Optional map of UltrasoundSpecialty codes to default exam price in BRL."
+        },
+        "localArchiveFolderName": {
+          "type": "string",
+          "description": "Optional display name of the local clinic folder selected on the clinic computer for archiving PDFs and backups.",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the clinic profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest clinic settings update."
+        }
+      },
+      "required": [
+        "clinicId",
+        "ownerUid",
+        "name",
+        "cnpj",
+        "address",
+        "phone",
+        "logoDataUrl",
+        "rooms",
+        "doctors",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClinicAppointment": {
+      "title": "ClinicAppointment",
+      "description": "Scheduled or walk-in ultrasound exam entry in the clinic queue, tracking check-in, exam execution, report finalization, financial payout, and reception PDF delivery.",
+      "type": "object",
+      "properties": {
+        "appointmentId": {
+          "type": "string",
+          "description": "Unique appointment document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clinicId": {
+          "type": "string",
+          "description": "Parent clinic document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Verified Firebase Authentication UID owning the parent clinic.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "scheduledDate": {
+          "type": "string",
+          "description": "Scheduled exam date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "scheduledTime": {
+          "type": "string",
+          "description": "Scheduled exam time in HH:mm format.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "patientName": {
+          "type": "string",
+          "description": "Patient full name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "patientCpf": {
+          "type": "string",
+          "description": "Optional patient CPF.",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "patientBirthDate": {
+          "type": "string",
+          "description": "Optional patient date of birth (DD/MM/YYYY or YYYY-MM-DD).",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "patientAge": {
+          "type": "number",
+          "description": "Patient age in years (0 if omitted)."
+        },
+        "patientGender": {
+          "type": "string",
+          "enum": ["M", "F", "Outro"],
+          "description": "Patient sex/gender."
+        },
+        "patientPhone": {
+          "type": "string",
+          "description": "Optional patient WhatsApp/phone contact.",
+          "minLength": 0,
+          "maxLength": 30
+        },
+        "specialty": {
+          "type": "string",
+          "description": "UltrasoundSpecialty code or empty string.",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "transducer": {
+          "type": "string",
+          "description": "TransducerType code or empty string.",
+          "minLength": 0,
+          "maxLength": 24
+        },
+        "doctorName": {
+          "type": "string",
+          "description": "Assigned sonographer/physician name.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "doctorCrm": {
+          "type": "string",
+          "description": "Assigned physician CRM.",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "room": {
+          "type": "string",
+          "description": "Assigned ultrasound room label.",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "paymentType": {
+          "type": "string",
+          "enum": ["particular", "convenio"],
+          "description": "Billing category (private or health insurance)."
+        },
+        "insuranceName": {
+          "type": "string",
+          "description": "Health insurance plan name when paymentType is convenio.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "description": "Reception or clinical request notes.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "AGENDADO",
+            "AGUARDANDO",
+            "EM_EXAME",
+            "LAUDADO",
+            "ENTREGUE",
+            "CANCELADO"
+          ],
+          "description": "Real-time clinic queue stage."
+        },
+        "examId": {
+          "type": "string",
+          "description": "Linked local/synced UltrAI Med exam ID.",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "examPrice": {
+          "type": "number",
+          "description": "Optional billed value of the exam in BRL."
+        },
+        "doctorPayoutAmount": {
+          "type": "number",
+          "description": "Optional physician payout (repasse) amount in BRL."
+        },
+        "payoutStatus": {
+          "type": "string",
+          "enum": ["PENDENTE", "PAGO"],
+          "description": "Payout settlement status for the performing physician."
+        },
+        "payoutPaidAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the manager marked the physician payout as paid."
+        },
+        "reportSnapshot": {
+          "type": "object",
+          "description": "Structured finalized report snapshot released to Reception for branded PDF printing."
+        },
+        "checkedInAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when patient checked in at reception."
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when physician started the exam."
+        },
+        "reportedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when report was finalized and released."
+        },
+        "deliveredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when report was delivered to the patient."
+        },
+        "localPdfRelativePath": {
+          "type": "string",
+          "description": "Optional relative path of the archived PDF inside the clinic's local folder (e.g. 2026/12 - Dezembro/Laudo_USG_Paciente.pdf).",
+          "minLength": 0,
+          "maxLength": 320
+        },
+        "localPdfFileName": {
+          "type": "string",
+          "description": "Optional PDF file name stored inside the clinic's local folder.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "localArchivedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the PDF report was saved to the clinic's local folder."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the appointment was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest appointment update."
+        }
+      },
+      "required": [
+        "appointmentId",
+        "clinicId",
+        "ownerUid",
+        "scheduledDate",
+        "scheduledTime",
+        "patientName",
+        "patientCpf",
+        "patientBirthDate",
+        "patientAge",
+        "patientGender",
+        "patientPhone",
+        "specialty",
+        "transducer",
+        "doctorName",
+        "doctorCrm",
+        "room",
+        "paymentType",
+        "insuranceName",
+        "notes",
+        "status",
+        "examId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClinicMessage": {
+      "title": "ClinicMessage",
+      "description": "Real-time internal clinic team chat message across Gestor, Recepção, and Médico channels.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "description": "Unique chat message document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clinicId": {
+          "type": "string",
+          "description": "Parent clinic document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Verified Firebase Authentication UID owning the parent clinic.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["geral", "recepcao_medicos", "gestao"],
+          "description": "Internal clinic chat channel."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the team member sending the message.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["gestor", "recepcao", "medico"],
+          "description": "Operational role of the sender."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message body.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["normal", "urgente"],
+          "description": "Optional urgency flag."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was sent."
+        }
+      },
+      "required": [
+        "messageId",
+        "clinicId",
+        "ownerUid",
+        "channel",
+        "senderName",
+        "senderRole",
+        "text",
+        "priority",
+        "createdAt"
+      ]
+    },
+    "ClinicQuote": {
+      "title": "ClinicQuote",
+      "description": "Patient exam budget/quote created by Reception or Manager, convertible into an appointment.",
+      "type": "object",
+      "properties": {
+        "quoteId": {
+          "type": "string",
+          "description": "Unique quote document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clinicId": {
+          "type": "string",
+          "description": "Parent clinic document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Verified Firebase Authentication UID owning the parent clinic.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "patientName": {
+          "type": "string",
+          "description": "Patient full name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "patientPhone": {
+          "type": "string",
+          "description": "Optional patient phone/WhatsApp.",
+          "minLength": 0,
+          "maxLength": 30
+        },
+        "patientCpf": {
+          "type": "string",
+          "description": "Optional patient CPF.",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "paymentType": {
+          "type": "string",
+          "enum": ["particular", "convenio"],
+          "description": "Payment mode."
+        },
+        "insuranceName": {
+          "type": "string",
+          "description": "Health plan name when convenio.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list (max 15) of quoted ultrasound exams."
+        },
+        "subtotal": {
+          "type": "number",
+          "description": "Sum of quoted item prices in BRL."
+        },
+        "discount": {
+          "type": "number",
+          "description": "Discount amount in BRL."
+        },
+        "total": {
+          "type": "number",
+          "description": "Final quoted total in BRL."
+        },
+        "validUntil": {
+          "type": "string",
+          "description": "Quote validity date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["RASCUNHO", "ENVIADO", "APROVADO", "CONVERTIDO", "REALIZADO", "RECUSADO"],
+          "description": "Current quote lifecycle stage."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional prep or payment notes.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "createdByRole": {
+          "type": "string",
+          "enum": ["gestor", "recepcao", "medico"],
+          "description": "Role that created the quote."
+        },
+        "convertedAppointmentId": {
+          "type": "string",
+          "description": "Optional linked appointment ID when converted.",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the quote was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest quote update."
+        }
+      },
+      "required": [
+        "quoteId",
+        "clinicId",
+        "ownerUid",
+        "patientName",
+        "patientPhone",
+        "patientCpf",
+        "paymentType",
+        "insuranceName",
+        "items",
+        "subtotal",
+        "discount",
+        "total",
+        "validUntil",
+        "status",
+        "notes",
+        "createdByRole",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -351,6 +880,30 @@
         "$ref": "#/entities/SyncWorkspace"
       },
       "description": "Private 24-hour real-time synced clinical workspace (fixed docId 'workspace') for Pro multi-device accounts (1 mobile + 1 desktop)."
+    },
+    "/clinics/{clinicId}": {
+      "schema": {
+        "$ref": "#/entities/ClinicProfile"
+      },
+      "description": "Clinic profile, branding, rooms, exam price table, and physician roster for UltrAI Med Clínica. Strictly gated to verified paollalira@outlook.com."
+    },
+    "/clinics/{clinicId}/appointments/{appointmentId}": {
+      "schema": {
+        "$ref": "#/entities/ClinicAppointment"
+      },
+      "description": "Real-time ultrasound clinic schedule, reception queue, financial payout tracking, and released reports. Strictly gated to verified paollalira@outlook.com."
+    },
+    "/clinics/{clinicId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ClinicMessage"
+      },
+      "description": "Real-time internal clinic team chat messages across Gestor, Recepção, and Médico channels. Strictly gated to verified paollalira@outlook.com."
+    },
+    "/clinics/{clinicId}/quotes/{quoteId}": {
+      "schema": {
+        "$ref": "#/entities/ClinicQuote"
+      },
+      "description": "Patient exam budgets/quotes managed by Reception and Manager. Strictly gated to verified paollalira@outlook.com."
     },
     "/install_events/{eventId}": {
       "schema": {

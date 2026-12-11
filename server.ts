@@ -1383,7 +1383,8 @@ async function fetchActiveSessionsFromFirestore(
   idToken: string
 ): Promise<CachedActiveSessions> {
   const projectId = firebaseConfig.projectId;
-  const databaseId = firebaseConfig.firestoreDatabaseId || "(default)";
+  const databaseId =
+    (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId || "(default)";
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     projectId
   )}/databases/${encodeURIComponent(databaseId)}/documents/users/${encodeURIComponent(
@@ -1526,7 +1527,8 @@ async function fetchUserAccessFromFirestore(
   }
 
   const projectId = firebaseConfig.projectId;
-  const databaseId = firebaseConfig.firestoreDatabaseId || "(default)";
+  const databaseId =
+    (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId || "(default)";
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     projectId
   )}/databases/${encodeURIComponent(databaseId)}/documents/users/${encodeURIComponent(

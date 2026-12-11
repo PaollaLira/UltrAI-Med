@@ -1,6 +1,6 @@
 import React from 'react';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { Sun, Moon, Database, Plus, Ruler, Globe, LogOut, Sparkles, CreditCard, Cloud } from 'lucide-react';
+import { Sun, Moon, Database, Plus, Ruler, Globe, LogOut, Sparkles, CreditCard, Cloud, ClipboardList } from 'lucide-react';
 import { AuthSession } from '../../types/auth';
 import { PWAInstallButton } from './PWAInstallButton';
 import { BrandLogo } from './BrandLogo';
@@ -14,6 +14,10 @@ interface TopNavBarProps {
   session?: AuthSession | null;
   onOpenSubscription?: () => void;
   onLogout?: () => void;
+  isClinicDesktop?: boolean;
+  clinicName?: string;
+  mobileClinicQueueCount?: number;
+  onOpenMobileClinicQueue?: () => void;
 }
 
 export const TopNavBar: React.FC<TopNavBarProps> = ({
@@ -25,6 +29,10 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   session,
   onOpenSubscription,
   onLogout,
+  isClinicDesktop = false,
+  clinicName,
+  mobileClinicQueueCount,
+  onOpenMobileClinicQueue,
 }) => {
   const { lang, toggleLang, t } = useLanguage();
 
@@ -85,7 +93,11 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
   return (
     <header className="sticky top-0 z-30 pt-[calc(0.625rem+env(safe-area-inset-top))] md:pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 flex flex-col md:flex-row md:items-center md:justify-between gap-2 py-2 md:py-0 md:h-14">
+      <div
+        className={`${
+          isClinicDesktop ? 'w-full' : 'max-w-7xl mx-auto'
+        } px-3 sm:px-6 flex flex-col md:flex-row md:items-center md:justify-between gap-2 py-2 md:py-0 md:h-14`}
+      >
         {/* Row 1 on mobile (single clean line fitted to device width) / Zone 1 on desktop */}
         <div className="flex items-center justify-between gap-2 w-full md:w-auto min-w-0">
           {/* Brand Wordmark */}
@@ -98,10 +110,10 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             </div>
             <div className="min-w-0">
               <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                UltrAI Med
+                UltrAI Med{isClinicDesktop ? ' Clínica' : ''}
               </span>
               <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium ml-1.5 hidden lg:inline">
-                {t.brandSubtitle}
+                {isClinicDesktop && clinicName ? clinicName : t.brandSubtitle}
               </span>
             </div>
           </div>
@@ -150,7 +162,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
           </div>
         </div>
 
-        {/* Mobile Row 2: Prominent, larger "+ Novo Laudo" action button (+ Install if browser supports it) */}
+        {/* Mobile Row 2: Prominent, larger "+ Novo Laudo" action button (+ optional Clinic Queue trigger + Install) */}
         <div className="flex md:hidden items-center gap-2 w-full">
           <button
             onClick={onNewExam}
@@ -159,11 +171,29 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             <Plus className="w-4 h-4 shrink-0" />
             <span>{t.nav.newExam}</span>
           </button>
+          {onOpenMobileClinicQueue && (
+            <button
+              type="button"
+              onClick={onOpenMobileClinicQueue}
+              className="h-10 px-3 rounded-xl border border-teal-200 dark:border-teal-800/80 bg-teal-50 dark:bg-teal-950/60 text-teal-900 dark:text-cyan-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              aria-label="Abrir fila da clínica"
+            >
+              <ClipboardList className="w-4 h-4 shrink-0" />
+              <span>Fila</span>
+              {typeof mobileClinicQueueCount === 'number' && mobileClinicQueueCount > 0 && (
+                <span className="font-mono tabular-nums font-bold">({mobileClinicQueueCount})</span>
+              )}
+            </button>
+          )}
           <PWAInstallButton className="h-10 rounded-xl px-3" />
         </div>
 
-        {/* Navigation Links (Row 3 on mobile, centered Zone 2 on desktop) */}
-        <nav className="w-full md:w-auto flex items-center justify-around md:justify-center gap-1 sm:gap-2 text-xs sm:text-sm font-medium border-t border-slate-100 dark:border-slate-800/80 pt-1.5 md:pt-0 md:border-t-0">
+        {/* Navigation Links (Row 3 on mobile, centered Zone 2 on desktop — hidden on desktop when ClinicSidebar is active) */}
+        <nav
+          className={`w-full md:w-auto items-center justify-around md:justify-center gap-1 sm:gap-2 text-xs sm:text-sm font-medium border-t border-slate-100 dark:border-slate-800/80 pt-1.5 md:pt-0 md:border-t-0 ${
+            isClinicDesktop ? 'flex md:hidden' : 'flex'
+          }`}
+        >
           <button
             onClick={() => onSelectTab('diagnostic')}
             className={`flex-1 md:flex-initial px-2.5 sm:px-3 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 text-center ${
@@ -221,13 +251,15 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
-          <button
-            onClick={onNewExam}
-            className="px-3 py-1.5 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t.nav.newExam}</span>
-          </button>
+          {!isClinicDesktop && (
+            <button
+              onClick={onNewExam}
+              className="px-3 py-1.5 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-600 rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{t.nav.newExam}</span>
+            </button>
+          )}
 
           {session && onLogout && (
             <button

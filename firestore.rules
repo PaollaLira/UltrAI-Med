@@ -59,6 +59,327 @@ service cloud.firestore {
         );
     }
 
+    // Strict exclusive access gate for UltrAI Med Clínica (Phase 1 pilot: paollalira@outlook.com ONLY)
+    function isClinicPilot() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'paollalira@outlook.com';
+    }
+
+    function isValidClinicProfile(data) {
+      return data.keys().hasAll([
+          'clinicId',
+          'ownerUid',
+          'name',
+          'cnpj',
+          'address',
+          'phone',
+          'logoDataUrl',
+          'rooms',
+          'doctors',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'clinicId',
+          'ownerUid',
+          'name',
+          'cnpj',
+          'address',
+          'phone',
+          'logoDataUrl',
+          'rooms',
+          'doctors',
+          'examPrices',
+          'driveRootFolderId',
+          'driveAccountEmail',
+          'localArchiveFolderName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.clinicId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.cnpj is string
+        && data.cnpj.size() <= 32
+        && data.address is string
+        && data.address.size() <= 240
+        && data.phone is string
+        && data.phone.size() <= 40
+        && data.logoDataUrl is string
+        && data.logoDataUrl.size() <= 180000
+        && data.rooms is list
+        && data.rooms.size() <= 12
+        && (data.rooms.size() == 0 || data.rooms[0] is string)
+        && data.doctors is list
+        && data.doctors.size() <= 25
+        && (data.doctors.size() == 0 || data.doctors[0] is map)
+        && (!('examPrices' in data) || data.examPrices is map)
+        && (!('driveRootFolderId' in data) || (data.driveRootFolderId is string && data.driveRootFolderId.size() <= 128))
+        && (!('driveAccountEmail' in data) || (data.driveAccountEmail is string && data.driveAccountEmail.size() <= 160))
+        && (!('localArchiveFolderName' in data) || (data.localArchiveFolderName is string && data.localArchiveFolderName.size() <= 160))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClinicAppointment(data) {
+      return data.keys().hasAll([
+          'appointmentId',
+          'clinicId',
+          'ownerUid',
+          'scheduledDate',
+          'scheduledTime',
+          'patientName',
+          'patientCpf',
+          'patientBirthDate',
+          'patientAge',
+          'patientGender',
+          'patientPhone',
+          'specialty',
+          'transducer',
+          'doctorName',
+          'doctorCrm',
+          'room',
+          'paymentType',
+          'insuranceName',
+          'notes',
+          'status',
+          'examId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'appointmentId',
+          'clinicId',
+          'ownerUid',
+          'scheduledDate',
+          'scheduledTime',
+          'patientName',
+          'patientCpf',
+          'patientBirthDate',
+          'patientAge',
+          'patientGender',
+          'patientPhone',
+          'specialty',
+          'transducer',
+          'doctorName',
+          'doctorCrm',
+          'room',
+          'paymentType',
+          'insuranceName',
+          'notes',
+          'status',
+          'examId',
+          'examPrice',
+          'doctorPayoutAmount',
+          'payoutStatus',
+          'payoutPaidAt',
+          'reportSnapshot',
+          'checkedInAt',
+          'startedAt',
+          'reportedAt',
+          'deliveredAt',
+          'driveFileId',
+          'driveFileName',
+          'driveWebViewLink',
+          'driveArchivedAt',
+          'localPdfRelativePath',
+          'localPdfFileName',
+          'localArchivedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.appointmentId)
+        && isValidId(data.clinicId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.scheduledDate is string
+        && data.scheduledDate.size() == 10
+        && data.scheduledDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.scheduledTime is string
+        && data.scheduledTime.size() == 5
+        && data.scheduledTime.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.patientName is string
+        && data.patientName.size() >= 1
+        && data.patientName.size() <= 120
+        && data.patientCpf is string
+        && data.patientCpf.size() <= 20
+        && data.patientBirthDate is string
+        && data.patientBirthDate.size() <= 20
+        && data.patientAge is int
+        && data.patientAge >= 0
+        && data.patientAge <= 120
+        && data.patientGender in ['M', 'F', 'Outro']
+        && data.patientPhone is string
+        && data.patientPhone.size() <= 30
+        && data.specialty is string
+        && data.specialty.size() <= 40
+        && data.transducer is string
+        && data.transducer.size() <= 24
+        && data.doctorName is string
+        && data.doctorName.size() <= 120
+        && data.doctorCrm is string
+        && data.doctorCrm.size() <= 40
+        && data.room is string
+        && data.room.size() <= 60
+        && data.paymentType in ['particular', 'convenio']
+        && data.insuranceName is string
+        && data.insuranceName.size() <= 80
+        && data.notes is string
+        && data.notes.size() <= 500
+        && data.status in [
+          'AGENDADO',
+          'AGUARDANDO',
+          'EM_EXAME',
+          'LAUDADO',
+          'ENTREGUE',
+          'CANCELADO'
+        ]
+        && data.examId is string
+        && data.examId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('examPrice' in data) || (data.examPrice is number && data.examPrice >= 0 && data.examPrice <= 100000))
+        && (!('doctorPayoutAmount' in data) || (data.doctorPayoutAmount is number && data.doctorPayoutAmount >= 0 && data.doctorPayoutAmount <= 100000))
+        && (!('payoutStatus' in data) || data.payoutStatus in ['PENDENTE', 'PAGO'])
+        && (!('payoutPaidAt' in data) || data.payoutPaidAt is timestamp)
+        && (!('reportSnapshot' in data) || data.reportSnapshot is map)
+        && (!('checkedInAt' in data) || data.checkedInAt is timestamp)
+        && (!('startedAt' in data) || data.startedAt is timestamp)
+        && (!('reportedAt' in data) || data.reportedAt is timestamp)
+        && (!('deliveredAt' in data) || data.deliveredAt is timestamp)
+        && (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 128))
+        && (!('driveFileName' in data) || (data.driveFileName is string && data.driveFileName.size() <= 200))
+        && (!('driveWebViewLink' in data) || (data.driveWebViewLink is string && data.driveWebViewLink.size() <= 400))
+        && (!('driveArchivedAt' in data) || data.driveArchivedAt is timestamp)
+        && (!('localPdfRelativePath' in data) || (data.localPdfRelativePath is string && data.localPdfRelativePath.size() <= 320))
+        && (!('localPdfFileName' in data) || (data.localPdfFileName is string && data.localPdfFileName.size() <= 200))
+        && (!('localArchivedAt' in data) || data.localArchivedAt is timestamp);
+    }
+
+    function isValidClinicMessage(data) {
+      return data.keys().hasAll([
+          'messageId',
+          'clinicId',
+          'ownerUid',
+          'channel',
+          'senderName',
+          'senderRole',
+          'text',
+          'priority',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'messageId',
+          'clinicId',
+          'ownerUid',
+          'channel',
+          'senderName',
+          'senderRole',
+          'text',
+          'priority',
+          'createdAt'
+        ])
+        && isValidId(data.messageId)
+        && isValidId(data.clinicId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.channel in ['geral', 'recepcao_medicos', 'gestao']
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 120
+        && data.senderRole in ['gestor', 'recepcao', 'medico']
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 1000
+        && data.priority in ['normal', 'urgente']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidClinicQuote(data) {
+      return data.keys().hasAll([
+          'quoteId',
+          'clinicId',
+          'ownerUid',
+          'patientName',
+          'patientPhone',
+          'patientCpf',
+          'paymentType',
+          'insuranceName',
+          'items',
+          'subtotal',
+          'discount',
+          'total',
+          'validUntil',
+          'status',
+          'notes',
+          'createdByRole',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'quoteId',
+          'clinicId',
+          'ownerUid',
+          'patientName',
+          'patientPhone',
+          'patientCpf',
+          'paymentType',
+          'insuranceName',
+          'items',
+          'subtotal',
+          'discount',
+          'total',
+          'validUntil',
+          'status',
+          'notes',
+          'createdByRole',
+          'convertedAppointmentId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.quoteId)
+        && isValidId(data.clinicId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.patientName is string
+        && data.patientName.size() >= 1
+        && data.patientName.size() <= 120
+        && data.patientPhone is string
+        && data.patientPhone.size() <= 30
+        && data.patientCpf is string
+        && data.patientCpf.size() <= 20
+        && data.paymentType in ['particular', 'convenio']
+        && data.insuranceName is string
+        && data.insuranceName.size() <= 80
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 15
+        && data.items[0] is map
+        && data.subtotal is number
+        && data.subtotal >= 0
+        && data.subtotal <= 500000
+        && data.discount is number
+        && data.discount >= 0
+        && data.discount <= 500000
+        && data.total is number
+        && data.total >= 0
+        && data.total <= 500000
+        && data.validUntil is string
+        && data.validUntil.size() == 10
+        && data.validUntil.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.status in ['RASCUNHO', 'ENVIADO', 'APROVADO', 'CONVERTIDO', 'REALIZADO', 'RECUSADO']
+        && data.notes is string
+        && data.notes.size() <= 500
+        && data.createdByRole in ['gestor', 'recepcao', 'medico']
+        && (!('convertedAppointmentId' in data) || (data.convertedAppointmentId is string && data.convertedAppointmentId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidEventId(eventId) {
       return eventId is string
         && eventId.size() >= 16
@@ -427,6 +748,218 @@ service cloud.firestore {
         && isValidCancellationFeedback(incoming())
         && incoming().feedbackId == feedbackId
         && incoming().createdAt == request.time;
+    }
+
+    // UltrAI Med Clínica: Strictly isolated to verified paollalira@outlook.com
+    match /clinics/{clinicId} {
+      allow list: if false;
+      allow delete: if false;
+      allow get: if isValidId(clinicId)
+        && isClinicPilot()
+        && clinicId == 'clinic-' + request.auth.uid
+        && (resource == null || existing().ownerUid == request.auth.uid);
+
+      allow create: if isValidId(clinicId)
+        && isClinicPilot()
+        && clinicId == 'clinic-' + request.auth.uid
+        && isValidClinicProfile(incoming())
+        && incoming().clinicId == clinicId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(clinicId)
+        && isClinicPilot()
+        && clinicId == 'clinic-' + request.auth.uid
+        && existing().ownerUid == request.auth.uid
+        && isValidClinicProfile(incoming())
+        && incoming().clinicId == existing().clinicId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'cnpj',
+          'address',
+          'phone',
+          'logoDataUrl',
+          'rooms',
+          'doctors',
+          'examPrices',
+          'localArchiveFolderName',
+          'updatedAt'
+        ]);
+
+      match /appointments/{appointmentId} {
+        allow get: if isValidId(clinicId)
+          && isValidId(appointmentId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && existing().ownerUid == request.auth.uid;
+
+        allow list: if isValidId(clinicId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && resource.data.ownerUid == request.auth.uid;
+
+        allow delete: if isValidId(clinicId)
+          && isValidId(appointmentId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && existing().ownerUid == request.auth.uid;
+
+        allow create: if isValidId(clinicId)
+          && isValidId(appointmentId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && isValidClinicAppointment(incoming())
+          && incoming().appointmentId == appointmentId
+          && incoming().clinicId == clinicId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/clinics/$(clinicId))
+          && get(/databases/$(database)/documents/clinics/$(clinicId)).data.ownerUid == request.auth.uid;
+
+        allow update: if isValidId(clinicId)
+          && isValidId(appointmentId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && existing().ownerUid == request.auth.uid
+          && isValidClinicAppointment(incoming())
+          && incoming().appointmentId == existing().appointmentId
+          && incoming().clinicId == existing().clinicId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'scheduledDate',
+            'scheduledTime',
+            'patientName',
+            'patientCpf',
+            'patientBirthDate',
+            'patientAge',
+            'patientGender',
+            'patientPhone',
+            'specialty',
+            'transducer',
+            'doctorName',
+            'doctorCrm',
+            'room',
+            'paymentType',
+            'insuranceName',
+            'notes',
+            'status',
+            'examId',
+            'examPrice',
+            'doctorPayoutAmount',
+            'payoutStatus',
+            'payoutPaidAt',
+            'reportSnapshot',
+            'checkedInAt',
+            'startedAt',
+            'reportedAt',
+            'deliveredAt',
+            'localPdfRelativePath',
+            'localPdfFileName',
+            'localArchivedAt',
+            'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/clinics/$(clinicId))
+          && get(/databases/$(database)/documents/clinics/$(clinicId)).data.ownerUid == request.auth.uid;
+      }
+
+      match /messages/{messageId} {
+        allow get: if isValidId(clinicId)
+          && isValidId(messageId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && existing().ownerUid == request.auth.uid;
+
+        allow list: if isValidId(clinicId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && resource.data.ownerUid == request.auth.uid;
+
+        allow update: if false;
+
+        allow delete: if isValidId(clinicId)
+          && isValidId(messageId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && existing().ownerUid == request.auth.uid;
+
+        allow create: if isValidId(clinicId)
+          && isValidId(messageId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && isValidClinicMessage(incoming())
+          && incoming().messageId == messageId
+          && incoming().clinicId == clinicId
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/clinics/$(clinicId))
+          && get(/databases/$(database)/documents/clinics/$(clinicId)).data.ownerUid == request.auth.uid;
+      }
+
+      match /quotes/{quoteId} {
+        allow get: if isValidId(clinicId)
+          && isValidId(quoteId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && existing().ownerUid == request.auth.uid;
+
+        allow list: if isValidId(clinicId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && resource.data.ownerUid == request.auth.uid;
+
+        allow delete: if isValidId(clinicId)
+          && isValidId(quoteId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && existing().ownerUid == request.auth.uid;
+
+        allow create: if isValidId(clinicId)
+          && isValidId(quoteId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && isValidClinicQuote(incoming())
+          && incoming().quoteId == quoteId
+          && incoming().clinicId == clinicId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/clinics/$(clinicId))
+          && get(/databases/$(database)/documents/clinics/$(clinicId)).data.ownerUid == request.auth.uid;
+
+        allow update: if isValidId(clinicId)
+          && isValidId(quoteId)
+          && isClinicPilot()
+          && clinicId == 'clinic-' + request.auth.uid
+          && existing().ownerUid == request.auth.uid
+          && isValidClinicQuote(incoming())
+          && incoming().quoteId == existing().quoteId
+          && incoming().clinicId == existing().clinicId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdByRole == existing().createdByRole
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'patientName',
+            'patientPhone',
+            'patientCpf',
+            'paymentType',
+            'insuranceName',
+            'items',
+            'subtotal',
+            'discount',
+            'total',
+            'validUntil',
+            'status',
+            'notes',
+            'convertedAppointmentId',
+            'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/clinics/$(clinicId))
+          && get(/databases/$(database)/documents/clinics/$(clinicId)).data.ownerUid == request.auth.uid;
+      }
     }
   }
 }

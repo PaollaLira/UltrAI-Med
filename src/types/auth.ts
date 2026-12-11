@@ -78,6 +78,7 @@ export interface AuthSession {
   firstMonthDiscountApplied?: boolean;
   planTier?: PlanTier;
   multiDeviceSyncEnabled?: boolean;
+  clinicAccessEnabled?: boolean;
   deviceSlot?: DeviceSlot;
 }
 
