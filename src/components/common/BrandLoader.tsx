@@ -1,4 +1,5 @@
 import React from 'react';
+import { BrandLogo } from './BrandLogo';
 
 interface BrandLoaderProps {
   size?: 'sm' | 'md' | 'lg';
@@ -16,11 +17,7 @@ export const BrandLoader: React.FC<BrandLoaderProps> = ({ size = 'sm' }) => {
       className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden bg-[#09142B] ring-2 ring-cyan-400/50 animate-pulse ${SIZE_CLASSES[size]}`}
       aria-hidden="true"
     >
-      <img
-        src="/assets/ultrai-med-icon.jfif"
-        alt=""
-        className="w-full h-full object-cover scale-[1.12]"
-      />
+      <BrandLogo alt="" />
     </span>
   );
 };

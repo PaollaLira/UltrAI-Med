@@ -90,6 +90,7 @@ export class PdfReportService {
     physicianCRM: string;
     isStudent?: boolean;
     imageDataUrl?: string | null;
+    imageDataUrls?: string[];
     lang?: AppLanguage;
   }): Promise<void> {
     const {
@@ -99,8 +100,16 @@ export class PdfReportService {
       physicianCRM,
       isStudent = Boolean(report.isStudent),
       imageDataUrl,
+      imageDataUrls,
       lang = 'pt',
     } = params;
+    const allImageUrls = (
+      Array.isArray(imageDataUrls) && imageDataUrls.length > 0
+        ? imageDataUrls
+        : imageDataUrl
+          ? [imageDataUrl]
+          : []
+    ).filter((u): u is string => typeof u === 'string' && u.length > 0);
     const locale = lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'pt-BR';
 
     const doc = new jsPDF({
@@ -376,11 +385,18 @@ export class PdfReportService {
     cursorY = boxStartY + boxHeight + 4;
 
     // ========================
-    // REGISTRO FOTOGRÁFICO ECOGRÁFICO
+    // REGISTRO FOTOGRÁFICO ECOGRÁFICO (1 ou mais imagens)
     // ========================
-    if (imageDataUrl) {
-      const normalized = await normalizeImageToJpeg(imageDataUrl);
-      if (normalized) {
+    if (allImageUrls.length > 0) {
+      const normalizedList = (
+        await Promise.all(allImageUrls.map((url) => normalizeImageToJpeg(url)))
+      ).filter(
+        (item): item is { jpegDataUrl: string; width: number; height: number } =>
+          item !== null
+      );
+
+      if (normalizedList.length === 1) {
+        const normalized = normalizedList[0];
         drawSectionHeader(
           tr(
             lang,
@@ -405,6 +421,59 @@ export class PdfReportService {
         doc.rect(imgX - 1, cursorY - 1, drawW + 2, drawH + 2);
         doc.addImage(normalized.jpegDataUrl, 'JPEG', imgX, cursorY, drawW, drawH);
         cursorY += drawH + 5;
+      } else if (normalizedList.length > 1) {
+        drawSectionHeader(
+          tr(
+            lang,
+            `Registro Fotográfico Ecográfico (${normalizedList.length} imagens)`,
+            `Ultrasound Photographic Record (${normalizedList.length} images)`,
+            `Registro Fotográfico Ecográfico (${normalizedList.length} imágenes)`
+          )
+        );
+
+        const colGap = 6;
+        const cellMaxW = (contentWidth - colGap) / 2;
+        const cellMaxH = 54;
+        const captionH = 4.5;
+
+        for (let rowStart = 0; rowStart < normalizedList.length; rowStart += 2) {
+          const rowItems = normalizedList.slice(rowStart, rowStart + 2);
+          const dims = rowItems.map((item) => {
+            const ratio = Math.min(cellMaxW / item.width, cellMaxH / item.height);
+            return {
+              item,
+              drawW: item.width * ratio,
+              drawH: item.height * ratio,
+            };
+          });
+
+          const rowMaxH = Math.max(...dims.map((d) => d.drawH));
+          ensureSpace(rowMaxH + captionH + 7);
+
+          dims.forEach((d, colIdx) => {
+            const imgIndex = rowStart + colIdx + 1;
+            const cellX =
+              dims.length === 1
+                ? marginX + (contentWidth - d.drawW) / 2
+                : marginX + colIdx * (cellMaxW + colGap) + (cellMaxW - d.drawW) / 2;
+            const cellY = cursorY + (rowMaxH - d.drawH) / 2;
+
+            doc.setDrawColor(...BORDER_GRAY);
+            doc.setLineWidth(0.3);
+            doc.rect(cellX - 0.8, cellY - 0.8, d.drawW + 1.6, d.drawH + 1.6);
+            doc.addImage(d.item.jpegDataUrl, 'JPEG', cellX, cellY, d.drawW, d.drawH);
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.8);
+            doc.setTextColor(...SLATE_500);
+            const caption = `${tr(lang, 'Imagem', 'Image', 'Imagen')} ${imgIndex}`;
+            doc.text(caption, cellX + d.drawW / 2, cursorY + rowMaxH + 4, {
+              align: 'center',
+            });
+          });
+
+          cursorY += rowMaxH + captionH + 5;
+        }
       }
     }
 

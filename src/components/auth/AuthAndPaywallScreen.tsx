@@ -36,6 +36,7 @@ import {
   ExpiredAccountPreview,
 } from '../../types/auth';
 import { PWAInstallButton } from '../common/PWAInstallButton';
+import { BrandLogo } from '../common/BrandLogo';
 import { TrialCancellationSurveyModal } from './TrialCancellationSurveyModal';
 
 export type AuthViewMode =
@@ -222,10 +223,23 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
 
   useEffect(() => {
     if (viewMode === 'payment' && !existingSession && !billingStatus) {
+      let cancelled = false;
       void authService
         .fetchBillingStatus(lang, false)
-        .then((snap) => setBillingStatus(snap))
+        .then(async (snap) => {
+          if (cancelled) return;
+          setBillingStatus(snap);
+          if (snap.hasAccess) {
+            const refreshed = await authService.refreshCurrentUserState(lang, false);
+            if (!cancelled && refreshed.status === 'authenticated') {
+              onAuthenticated(refreshed.session);
+            }
+          }
+        })
         .catch(() => undefined);
+      return () => {
+        cancelled = true;
+      };
     }
   }, [viewMode, existingSession, billingStatus, lang]);
 
@@ -584,11 +598,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
         <div className="max-w-5xl mx-auto px-3 sm:px-4 min-h-14 py-2.5 md:py-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-8 h-8 rounded-lg overflow-hidden shadow-sm shrink-0 bg-[#09142B]">
-              <img
-                src="/assets/ultrai-med-icon.jfif"
-                alt="UltrAI Med"
-                className="w-full h-full object-cover scale-[1.12]"
-              />
+              <BrandLogo />
             </div>
             <div className="min-w-0 truncate">
               <span className="text-sm sm:text-base font-bold tracking-tight">UltrAI Med</span>
@@ -627,11 +637,7 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
             {/* Hero Header inside card */}
             <div className="px-6 pt-6 pb-4 border-b border-slate-100 dark:border-slate-800 text-center space-y-2">
               <div className="w-14 h-14 mx-auto rounded-2xl overflow-hidden shadow-md bg-[#09142B]">
-                <img
-                  src="/assets/ultrai-med-icon.jfif"
-                  alt="UltrAI Med"
-                  className="w-full h-full object-cover scale-[1.12]"
-                />
+                <BrandLogo />
               </div>
               <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                 {viewMode === 'payment'
@@ -1316,11 +1322,17 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                     <div className="p-4 rounded-xl border border-teal-200 dark:border-cyan-800/60 bg-teal-50/70 dark:bg-teal-950/40 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-bold uppercase tracking-wide text-teal-800 dark:text-cyan-300">
-                          {activeSession.subscriptionStatus === 'trial'
-                            ? tr('Teste Grátis Ativo', 'Free Trial Active', 'Prueba Gratis Activa')
-                            : activeSession.billingPhase === 'month1_activation' && isLegacyStepPlan
-                              ? tr('Assinatura Ativa · 1º Mês', 'Active Subscription · Month 1', 'Suscripción Activa · 1er Mes')
-                              : tr('Assinatura Mensal Ativa', 'Monthly Subscription Active', 'Suscripción Mensual Activa')}
+                          {activeSession.planTier === 'pro'
+                            ? tr(
+                                'UltrAI Med Pro · 1 Celular + 1 PC',
+                                'UltrAI Med Pro · 1 Mobile + 1 PC',
+                                'UltrAI Med Pro · 1 Celular + 1 PC'
+                              )
+                            : activeSession.subscriptionStatus === 'trial'
+                              ? tr('Teste Grátis Ativo', 'Free Trial Active', 'Prueba Gratis Activa')
+                              : activeSession.billingPhase === 'month1_activation' && isLegacyStepPlan
+                                ? tr('Assinatura Ativa · 1º Mês', 'Active Subscription · Month 1', 'Suscripción Activa · 1er Mes')
+                                : tr('Assinatura Mensal Ativa', 'Monthly Subscription Active', 'Suscripción Mensual Activa')}
                         </span>
                         <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-white dark:bg-slate-800 text-teal-800 dark:text-cyan-300 border border-teal-200 dark:border-slate-700">
                           {activeSession.daysRemaining}{' '}

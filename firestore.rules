@@ -46,6 +46,19 @@ service cloud.firestore {
         ];
     }
 
+    // Pilot & timed complimentary Pro trial gate (1 mobile + 1 desktop simultaneous real-time sync)
+    function isProSyncPilot() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email in ['paollalira@outlook.com']
+          || (
+            request.auth.token.email in ['mifacanha@hotmail.com', 'paollalira.tech@gmail.com']
+            && request.time < timestamp.date(2026, 12, 14) + duration.value(15, 'h') + duration.value(30, 'm')
+          )
+        );
+    }
+
     function isValidEventId(eventId) {
       return eventId is string
         && eventId.size() >= 16
@@ -144,6 +157,58 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSyncWorkspace(data) {
+      return data.keys().hasAll([
+          'uid',
+          'patients',
+          'exams',
+          'reports',
+          'chatHistories',
+          'activePatientId',
+          'activeExamId',
+          'updatedByDevice',
+          'updatedBySessionId',
+          'clientRevision',
+          'updatedAt',
+          'expiresAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'patients',
+          'exams',
+          'reports',
+          'chatHistories',
+          'activePatientId',
+          'activeExamId',
+          'updatedByDevice',
+          'updatedBySessionId',
+          'clientRevision',
+          'updatedAt',
+          'expiresAt'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.patients is list
+        && data.patients.size() <= 30
+        && (data.patients.size() == 0 || data.patients[0] is map)
+        && data.exams is list
+        && data.exams.size() <= 30
+        && (data.exams.size() == 0 || data.exams[0] is map)
+        && data.reports is map
+        && data.chatHistories is map
+        && data.activePatientId is string
+        && data.activePatientId.size() <= 128
+        && data.activeExamId is string
+        && data.activeExamId.size() <= 128
+        && data.updatedByDevice in ['mobile', 'desktop']
+        && isValidSessionId(data.updatedBySessionId)
+        && data.clientRevision is int
+        && data.clientRevision > 0
+        && data.updatedAt is timestamp
+        && data.expiresAt is timestamp;
+    }
+
     // Standalone validation blueprint used on both create and update
     function isValidUserProfile(data) {
       return data.keys().hasAll([
@@ -169,6 +234,10 @@ service cloud.firestore {
           'subscriptionEndsAt',
           'activeSessionId',
           'sessionUpdatedAt',
+          'activeMobileSessionId',
+          'mobileSessionUpdatedAt',
+          'activeDesktopSessionId',
+          'desktopSessionUpdatedAt',
           'createdAt',
           'updatedAt'
         ])
@@ -195,10 +264,14 @@ service cloud.firestore {
         && (!('subscriptionPlan' in data) || data.subscriptionPlan in ['monthly', 'annual'])
         && (!('subscriptionEndsAt' in data) || data.subscriptionEndsAt is timestamp)
         && (!('activeSessionId' in data) || isValidSessionId(data.activeSessionId))
-        && (!('sessionUpdatedAt' in data) || data.sessionUpdatedAt is timestamp);
+        && (!('sessionUpdatedAt' in data) || data.sessionUpdatedAt is timestamp)
+        && (!('activeMobileSessionId' in data) || isValidSessionId(data.activeMobileSessionId))
+        && (!('mobileSessionUpdatedAt' in data) || data.mobileSessionUpdatedAt is timestamp)
+        && (!('activeDesktopSessionId' in data) || isValidSessionId(data.activeDesktopSessionId))
+        && (!('desktopSessionUpdatedAt' in data) || data.desktopSessionUpdatedAt is timestamp);
     }
 
-    // Users collection: Private account, single active session token, & trial/subscription state (PII isolated to owner)
+    // Users collection: Private account, device session slots, & trial/subscription state (PII isolated to owner)
     match /users/{userId} {
       // Only the verified owner can read their own profile; never allow listing or deleting user accounts
       allow get: if isValidId(userId) && isVerifiedOwner(userId);
@@ -211,6 +284,10 @@ service cloud.firestore {
         && isValidUserProfile(incoming())
         && !('subscriptionPlan' in incoming())
         && !('subscriptionEndsAt' in incoming())
+        && !('activeMobileSessionId' in incoming())
+        && !('mobileSessionUpdatedAt' in incoming())
+        && !('activeDesktopSessionId' in incoming())
+        && !('desktopSessionUpdatedAt' in incoming())
         && (('activeSessionId' in incoming()) == ('sessionUpdatedAt' in incoming()))
         && (!('sessionUpdatedAt' in incoming()) || incoming().sessionUpdatedAt == request.time)
         && incoming().subscriptionStatus == 'trial'
@@ -252,7 +329,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionStatus', 'updatedAt'])
           )
           ||
-          // Action 3: Claim the single active device session (last login wins) without altering subscription state
+          // Action 3: Claim the single active device session (Essential plan) without altering subscription state
           (
             incoming().subscriptionStatus == existing().subscriptionStatus
             && 'activeSessionId' in incoming()
@@ -260,7 +337,72 @@ service cloud.firestore {
             && incoming().sessionUpdatedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly(['activeSessionId', 'sessionUpdatedAt', 'updatedAt'])
           )
+          ||
+          // Action 4: Claim the dedicated mobile device slot (Pro plan: 1 mobile + 1 desktop)
+          (
+            isProSyncPilot()
+            && incoming().subscriptionStatus == existing().subscriptionStatus
+            && 'activeMobileSessionId' in incoming()
+            && 'mobileSessionUpdatedAt' in incoming()
+            && incoming().mobileSessionUpdatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activeMobileSessionId', 'mobileSessionUpdatedAt', 'updatedAt'])
+          )
+          ||
+          // Action 5: Claim the dedicated desktop device slot (Pro plan: 1 mobile + 1 desktop)
+          (
+            isProSyncPilot()
+            && incoming().subscriptionStatus == existing().subscriptionStatus
+            && 'activeDesktopSessionId' in incoming()
+            && 'desktopSessionUpdatedAt' in incoming()
+            && incoming().desktopSessionUpdatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activeDesktopSessionId', 'desktopSessionUpdatedAt', 'updatedAt'])
+          )
         );
+
+      // Private 24-hour real-time clinical workspace sync (strictly owner-only & Pro pilot gated)
+      match /sync_state/{docId} {
+        allow list: if false;
+        allow get: if isValidId(userId)
+          && docId == 'workspace'
+          && isVerifiedOwner(userId)
+          && isProSyncPilot();
+        allow delete: if isValidId(userId)
+          && docId == 'workspace'
+          && isVerifiedOwner(userId)
+          && isProSyncPilot();
+        allow create: if isValidId(userId)
+          && docId == 'workspace'
+          && isVerifiedOwner(userId)
+          && isProSyncPilot()
+          && isValidSyncWorkspace(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().expiresAt > request.time
+          && incoming().expiresAt <= request.time + duration.value(25, 'h')
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && docId == 'workspace'
+          && isVerifiedOwner(userId)
+          && isProSyncPilot()
+          && isValidSyncWorkspace(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().expiresAt > request.time
+          && incoming().expiresAt <= request.time + duration.value(25, 'h')
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'patients',
+            'exams',
+            'reports',
+            'chatHistories',
+            'activePatientId',
+            'activeExamId',
+            'updatedByDevice',
+            'updatedBySessionId',
+            'clientRevision',
+            'updatedAt',
+            'expiresAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
     }
 
     // Install Events: Write-only install button click & PWA installation log (viewable directly in Firebase Console)

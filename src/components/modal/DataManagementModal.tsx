@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { storageService } from '../../services/storageService';
+import { workspaceSyncService } from '../../services/workspaceSyncService';
 import { PdfReportService } from '../../services/pdfReportService';
 import { Patient } from '../../types/patient';
-import { UltrasoundExam } from '../../types/ultrasound';
+import { UltrasoundExam, getExamImages } from '../../types/ultrasound';
 import { StandardizedRadiologyReport } from '../../types/report';
 import { AuthSession } from '../../types/auth';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -14,6 +15,7 @@ import {
   RotateCcw,
   X,
   Shield,
+  Cloud,
   Check,
   AlertCircle,
 } from 'lucide-react';
@@ -28,6 +30,7 @@ interface DataManagementModalProps {
   activeExam?: UltrasoundExam;
   activeReport?: StandardizedRadiologyReport | null;
   activeImageDataUrl?: string | null;
+  activeImageDataUrls?: string[];
   session?: AuthSession | null;
 }
 
@@ -41,12 +44,14 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
   activeExam,
   activeReport,
   activeImageDataUrl,
+  activeImageDataUrls,
   session,
 }) => {
   const { lang, t } = useLanguage();
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [isSuccess, setIsSuccess] = useState<boolean>(true);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const [isClearingCloud, setIsClearingCloud] = useState<boolean>(false);
 
   if (!isOpen) return null;
 
@@ -64,6 +69,11 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
       ? Boolean(session.isStudent)
       : Boolean(activeReport.isStudent);
 
+    const resolvedImages =
+      activeImageDataUrls && activeImageDataUrls.length > 0
+        ? activeImageDataUrls
+        : getExamImages(activeExam);
+
     await PdfReportService.exportReportToPdf({
       report: activeReport,
       patient: activePatient,
@@ -78,7 +88,8 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
               ? 'Matrícula / Col. 123456'
               : 'Registro Profissional 123456'),
       isStudent: isStudentAccount,
-      imageDataUrl: activeImageDataUrl || activeExam?.capturedImageUrl,
+      imageDataUrl: activeImageDataUrl || resolvedImages[0],
+      imageDataUrls: resolvedImages,
       lang,
     });
     setStatusMsg(`${t.dataModal.okPdf} ${activePatient.name}.`);
@@ -124,10 +135,31 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
       return;
     }
     storageService.resetToDefaults();
+    if (session?.multiDeviceSyncEnabled) {
+      void workspaceSyncService.clearCloudWorkspace(session.accountId);
+    }
     setConfirmReset(false);
     setStatusMsg(t.dataModal.okReset);
     setIsSuccess(true);
     onDataChanged();
+  };
+
+  const handleClearCloudOnly = async () => {
+    if (!session?.multiDeviceSyncEnabled || isClearingCloud) return;
+    setIsClearingCloud(true);
+    try {
+      await workspaceSyncService.clearCloudWorkspace(session.accountId);
+      setStatusMsg(
+        lang === 'en'
+          ? 'Cloud sync copy cleared immediately.'
+          : lang === 'es'
+            ? 'Copia sincronizada en la nube borrada de inmediato.'
+            : 'Cópia sincronizada na nuvem apagada imediatamente.'
+      );
+      setIsSuccess(true);
+    } finally {
+      setIsClearingCloud(false);
+    }
   };
 
   const hasImage = Boolean(activeImageDataUrl || activeExam?.capturedImageUrl);
@@ -162,17 +194,59 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
 
         <div className="space-y-4 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
           {/* Privacy Note */}
-          <div className="p-3 rounded-lg bg-teal-50 dark:bg-teal-950/40 border border-teal-200/80 dark:border-teal-800/60 flex items-start gap-2.5">
-            <Shield className="w-4 h-4 text-teal-700 dark:text-cyan-400 shrink-0 mt-0.5" />
-            <div className="text-xs">
-              <span className="font-bold text-teal-900 dark:text-cyan-300 block">
-                {t.dataModal.privacyTitle}
-              </span>
-              <p className="text-teal-800 dark:text-teal-400 mt-0.5 leading-snug">
-                {t.dataModal.privacyDesc}
-              </p>
+          {session?.multiDeviceSyncEnabled ? (
+            <div className="p-3 rounded-lg bg-teal-50 dark:bg-teal-950/40 border border-teal-200/80 dark:border-teal-800/60 space-y-2">
+              <div className="flex items-start gap-2.5">
+                <Cloud className="w-4 h-4 text-teal-700 dark:text-cyan-400 shrink-0 mt-0.5" />
+                <div className="text-xs">
+                  <span className="font-bold text-teal-900 dark:text-cyan-300 block">
+                    {lang === 'en'
+                      ? 'UltrAI Med Pro · 24h Cloud Sync (1 Mobile + 1 PC)'
+                      : lang === 'es'
+                        ? 'UltrAI Med Pro · Sincronización 24h (1 Celular + 1 PC)'
+                        : 'UltrAI Med Pro · Sincronização 24h (1 Celular + 1 PC)'}
+                  </span>
+                  <p className="text-teal-800 dark:text-teal-400 mt-0.5 leading-snug">
+                    {lang === 'en'
+                      ? 'Exams sync in real time between your phone and computer and automatically expire from the cloud after 24 hours.'
+                      : lang === 'es'
+                        ? 'Sus exámenes se sincronizan en tiempo real entre celular y computadora y expiran automáticamente de la nube después de 24 horas.'
+                        : 'Seus exames sincronizam em tempo real entre celular e computador e são apagados automaticamente da nuvem após 24 horas.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleClearCloudOnly}
+                disabled={isClearingCloud}
+                className="w-full py-1.5 px-3 rounded-md bg-white/80 hover:bg-white dark:bg-slate-900/70 dark:hover:bg-slate-900 text-teal-800 dark:text-cyan-300 border border-teal-200 dark:border-teal-800 font-semibold text-[11px] transition-colors disabled:opacity-50"
+              >
+                {isClearingCloud
+                  ? lang === 'en'
+                    ? 'Clearing cloud...'
+                    : lang === 'es'
+                      ? 'Limpiando nube...'
+                      : 'Limpando nuvem...'
+                  : lang === 'en'
+                    ? 'Clear cloud copy now'
+                    : lang === 'es'
+                      ? 'Limpiar copia en la nube ahora'
+                      : 'Limpar cópia na nuvem agora'}
+              </button>
             </div>
-          </div>
+          ) : (
+            <div className="p-3 rounded-lg bg-teal-50 dark:bg-teal-950/40 border border-teal-200/80 dark:border-teal-800/60 flex items-start gap-2.5">
+              <Shield className="w-4 h-4 text-teal-700 dark:text-cyan-400 shrink-0 mt-0.5" />
+              <div className="text-xs">
+                <span className="font-bold text-teal-900 dark:text-cyan-300 block">
+                  {t.dataModal.privacyTitle}
+                </span>
+                <p className="text-teal-800 dark:text-teal-400 mt-0.5 leading-snug">
+                  {t.dataModal.privacyDesc}
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Stats */}
           <div className="grid grid-cols-3 gap-2 text-center">

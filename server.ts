@@ -151,6 +151,41 @@ function buildStripeCheckoutMessages(params: {
   return { submitMessage, afterSubmitMessage };
 }
 
+const PRO_MULTI_DEVICE_PILOT_EMAILS = new Set(["paollalira@outlook.com"]);
+const PRO_TIMED_TRIAL_EXPIRY_MS: Record<string, number> = {
+  "mifacanha@hotmail.com": Date.parse("2026-12-14T15:30:00Z"),
+  "paollalira.tech@gmail.com": Date.parse("2026-12-14T15:30:00Z"),
+};
+
+interface ProGrantInfo {
+  active: boolean;
+  kind: "pilot" | "timed_trial" | "none";
+  expiresAtMs?: number;
+  daysRemaining?: number;
+}
+
+function getProGrantInfo(email?: string | null, now = Date.now()): ProGrantInfo {
+  if (!email) return { active: false, kind: "none" };
+  const normalized = email.trim().toLowerCase();
+  if (PRO_MULTI_DEVICE_PILOT_EMAILS.has(normalized)) {
+    return { active: true, kind: "pilot", daysRemaining: 30 };
+  }
+  const expiresAtMs = PRO_TIMED_TRIAL_EXPIRY_MS[normalized];
+  if (typeof expiresAtMs === "number" && now < expiresAtMs) {
+    return {
+      active: true,
+      kind: "timed_trial",
+      expiresAtMs,
+      daysRemaining: Math.max(1, Math.ceil((expiresAtMs - now) / DAY_MS)),
+    };
+  }
+  return { active: false, kind: "none" };
+}
+
+function isProMultiDevicePilotEmail(email?: string | null): boolean {
+  return getProGrantInfo(email).active;
+}
+
 interface ServerBillingSnapshot {
   stripeConfigured: boolean;
   hasAccess: boolean;
@@ -169,6 +204,8 @@ interface ServerBillingSnapshot {
   monthlyDisplay?: string;
   trialExtensionUsed?: boolean;
   firstMonthDiscountApplied?: boolean;
+  planTier?: "essential" | "pro";
+  multiDeviceSyncEnabled?: boolean;
 }
 
 interface LegacyStripePrices {
@@ -930,11 +967,37 @@ async function getStripeBillingStatusForUser(
     if (
       cached &&
       now - cached.cachedAt < STRIPE_STATUS_CACHE_TTL_MS &&
-      (!cached.snapshot.expiresAtMs || now < cached.snapshot.expiresAtMs)
+      (!cached.snapshot.expiresAtMs || now < cached.snapshot.expiresAtMs) &&
+      !(isProMultiDevicePilotEmail(params.email) && !cached.snapshot.hasAccess)
     ) {
       return withLocalizedRegionDisplays(cached.snapshot, lang);
     }
   }
+
+  const buildProPilotFallback = (): ServerBillingSnapshot => {
+    const grant = getProGrantInfo(params.email, now);
+    const isTimedTrial = grant.kind === "timed_trial" && typeof grant.expiresAtMs === "number";
+    const endIso = isTimedTrial ? new Date(grant.expiresAtMs!).toISOString() : undefined;
+    return withLocalizedRegionDisplays(
+      {
+        stripeConfigured: true,
+        hasAccess: true,
+        subscriptionStatus: isTimedTrial ? "trial" : "active",
+        daysRemaining: grant.daysRemaining ?? 30,
+        eligibleForTrial: false,
+        cancelAtPeriodEnd: false,
+        currentPeriodEnd: endIso,
+        trialEnd: endIso,
+        billingPhase: isTimedTrial ? "trial" : "recurring_monthly",
+        expiresAtMs: isTimedTrial ? grant.expiresAtMs : undefined,
+        region: "br",
+        currency: "brl",
+        planTier: "pro",
+        multiDeviceSyncEnabled: true,
+      },
+      lang
+    );
+  };
 
   const customer = await findStripeCustomerByUid(
     stripe,
@@ -942,6 +1005,11 @@ async function getStripeBillingStatusForUser(
     params.email
   );
   if (!customer) {
+    if (isProMultiDevicePilotEmail(params.email)) {
+      const pilotSnapshot = buildProPilotFallback();
+      stripeBillingCache.set(params.uid, { snapshot: pilotSnapshot, cachedAt: now });
+      return pilotSnapshot;
+    }
     const snapshot: ServerBillingSnapshot = {
       stripeConfigured: true,
       hasAccess: false,
@@ -1028,9 +1096,17 @@ async function getStripeBillingStatusForUser(
       firstMonthDiscountApplied:
         sub.metadata?.firstMonthDiscountApplied === "true" ||
         Boolean(sub.discounts && sub.discounts.length > 0),
+      planTier: isProMultiDevicePilotEmail(params.email) ? "pro" : "essential",
+      multiDeviceSyncEnabled: isProMultiDevicePilotEmail(params.email),
     };
     stripeBillingCache.set(params.uid, { snapshot, cachedAt: now });
     return snapshot;
+  }
+
+  if (isProMultiDevicePilotEmail(params.email)) {
+    const pilotSnapshot = buildProPilotFallback();
+    stripeBillingCache.set(params.uid, { snapshot: pilotSnapshot, cachedAt: now });
+    return pilotSnapshot;
   }
 
   const latestSub = subs.data[0];
@@ -1290,19 +1366,29 @@ async function requireVerifiedFirebaseUser(
 }
 
 const ACTIVE_SESSION_CACHE_TTL_MS = 5_000;
-const activeSessionCache = new Map<string, { sessionId: string | null; cachedAt: number }>();
+interface CachedActiveSessions {
+  single: string | null;
+  mobile: string | null;
+  desktop: string | null;
+  cachedAt: number;
+}
+const activeSessionCache = new Map<string, CachedActiveSessions>();
 
-async function fetchActiveSessionIdFromFirestore(
+function normalizeSessionToken(raw?: string): string | null {
+  return typeof raw === "string" && /^[a-zA-Z0-9_-]{16,64}$/.test(raw) ? raw : null;
+}
+
+async function fetchActiveSessionsFromFirestore(
   uid: string,
   idToken: string
-): Promise<string | null> {
+): Promise<CachedActiveSessions> {
   const projectId = firebaseConfig.projectId;
   const databaseId = firebaseConfig.firestoreDatabaseId || "(default)";
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     projectId
   )}/databases/${encodeURIComponent(databaseId)}/documents/users/${encodeURIComponent(
     uid
-  )}?mask.fieldPaths=activeSessionId`;
+  )}?mask.fieldPaths=activeSessionId&mask.fieldPaths=activeMobileSessionId&mask.fieldPaths=activeDesktopSessionId`;
 
   const response = await fetch(url, {
     method: "GET",
@@ -1319,31 +1405,91 @@ async function fetchActiveSessionIdFromFirestore(
   const docJson = (await response.json()) as {
     fields?: {
       activeSessionId?: { stringValue?: string };
+      activeMobileSessionId?: { stringValue?: string };
+      activeDesktopSessionId?: { stringValue?: string };
     };
   };
-  const remoteSessionId = docJson.fields?.activeSessionId?.stringValue;
-  const normalized =
-    typeof remoteSessionId === "string" && remoteSessionId.length >= 16
-      ? remoteSessionId
-      : null;
+  const entry: CachedActiveSessions = {
+    single: normalizeSessionToken(docJson.fields?.activeSessionId?.stringValue),
+    mobile: normalizeSessionToken(docJson.fields?.activeMobileSessionId?.stringValue),
+    desktop: normalizeSessionToken(docJson.fields?.activeDesktopSessionId?.stringValue),
+    cachedAt: Date.now(),
+  };
 
-  activeSessionCache.set(uid, { sessionId: normalized, cachedAt: Date.now() });
+  activeSessionCache.set(uid, entry);
   if (activeSessionCache.size > 2000) {
     const cutoff = Date.now() - ACTIVE_SESSION_CACHE_TTL_MS;
-    for (const [k, entry] of activeSessionCache.entries()) {
-      if (entry.cachedAt < cutoff) activeSessionCache.delete(k);
+    for (const [k, item] of activeSessionCache.entries()) {
+      if (item.cachedAt < cutoff) activeSessionCache.delete(k);
     }
   }
-  return normalized;
+  return entry;
 }
 
-async function verifySingleActiveSession(
+function matchesDeviceClassHeaders(
+  claimed: string,
+  req: Request
+): boolean {
+  const secMobile =
+    typeof req.headers["sec-ch-ua-mobile"] === "string"
+      ? req.headers["sec-ch-ua-mobile"].trim()
+      : "";
+  const ua = typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : "";
+
+  if (claimed.startsWith("dsk_")) {
+    // A mobile browser advertising Sec-CH-UA-Mobile: ?1 cannot occupy the desktop slot
+    if (secMobile === "?1") return false;
+    if (/Android.*Mobile|iPhone|iPod/i.test(ua)) return false;
+  } else if (claimed.startsWith("mob_")) {
+    // Explicit Windows desktop browsers advertising non-mobile cannot occupy the mobile slot
+    if (secMobile === "?0" && /Windows NT/i.test(ua)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function matchSessionAgainstSlots(
+  claimed: string,
+  slots: CachedActiveSessions,
+  isProMultiDevice: boolean
+): boolean {
+  if (!isProMultiDevice) {
+    if (!slots.single) return true;
+    return Boolean(claimed && slots.single === claimed);
+  }
+
+  if (claimed.startsWith("mob_")) {
+    if (!slots.mobile) return true;
+    return slots.mobile === claimed;
+  }
+  if (claimed.startsWith("dsk_")) {
+    if (!slots.desktop) return true;
+    return slots.desktop === claimed;
+  }
+
+  // Legacy single-session token fallback only if neither dual slot has been claimed yet
+  if (!slots.mobile && !slots.desktop) {
+    if (!slots.single) return true;
+    return Boolean(claimed && slots.single === claimed);
+  }
+  return false;
+}
+
+async function verifyActiveDeviceSession(
   uid: string,
+  email: string | undefined,
   idToken: string,
-  headerSessionId: string | undefined
+  headerSessionId: string | undefined,
+  req: Request
 ): Promise<boolean> {
   const rawClaimed = typeof headerSessionId === "string" ? headerSessionId.trim() : "";
   const claimed = /^[a-zA-Z0-9_-]{16,64}$/.test(rawClaimed) ? rawClaimed : "";
+  const isProMultiDevice = isProMultiDevicePilotEmail(email);
+
+  if (isProMultiDevice && claimed && !matchesDeviceClassHeaders(claimed, req)) {
+    return false;
+  }
 
   const now = Date.now();
   const cached = activeSessionCache.get(uid);
@@ -1351,15 +1497,14 @@ async function verifySingleActiveSession(
     claimed &&
     cached &&
     now - cached.cachedAt < ACTIVE_SESSION_CACHE_TTL_MS &&
-    cached.sessionId === claimed
+    matchSessionAgainstSlots(claimed, cached, isProMultiDevice)
   ) {
     return true;
   }
 
   try {
-    const remoteSessionId = await fetchActiveSessionIdFromFirestore(uid, idToken);
-    if (!remoteSessionId) return true;
-    return Boolean(claimed && remoteSessionId === claimed);
+    const slots = await fetchActiveSessionsFromFirestore(uid, idToken);
+    return matchSessionAgainstSlots(claimed, slots, isProMultiDevice);
   } catch {
     // Fail open on transient Firestore REST errors; client watcher still enforces real-time kickout
     return true;
@@ -1418,16 +1563,16 @@ async function fetchUserAccessFromFirestore(
       trialEndsAt?: { timestampValue?: string };
       subscriptionEndsAt?: { timestampValue?: string };
       activeSessionId?: { stringValue?: string };
+      activeMobileSessionId?: { stringValue?: string };
+      activeDesktopSessionId?: { stringValue?: string };
     };
   };
 
   const fields = docJson.fields || {};
-  const remoteSessionId = fields.activeSessionId?.stringValue;
   activeSessionCache.set(uid, {
-    sessionId:
-      typeof remoteSessionId === "string" && remoteSessionId.length >= 16
-        ? remoteSessionId
-        : null,
+    single: normalizeSessionToken(fields.activeSessionId?.stringValue),
+    mobile: normalizeSessionToken(fields.activeMobileSessionId?.stringValue),
+    desktop: normalizeSessionToken(fields.activeDesktopSessionId?.stringValue),
     cachedAt: now,
   });
 
@@ -1499,20 +1644,28 @@ async function requireActiveSubscriptionOrTrial(
     typeof req.headers["x-session-id"] === "string"
       ? req.headers["x-session-id"]
       : undefined;
-  const isSessionCurrent = await verifySingleActiveSession(
+  const isProMultiDevice = isProMultiDevicePilotEmail(authUser.email);
+  const isSessionCurrent = await verifyActiveDeviceSession(
     authUser.uid,
+    authUser.email,
     idToken,
-    headerSessionId
+    headerSessionId,
+    req
   );
   if (!isSessionCurrent) {
     res.status(401).json({
       code: "SESSION_REPLACED",
-      error:
-        lang === "en"
-          ? "Your account was signed in on another device. Only one active login at a time is allowed."
+      error: isProMultiDevice
+        ? lang === "en"
+          ? "Another device of the same type signed in. Your Pro plan allows 1 mobile + 1 computer simultaneously."
           : lang === "es"
-          ? "Su cuenta se inició en otro dispositivo. Solo se permite una sesión activa a la vez."
-          : "Sua conta foi conectada em outro dispositivo. Apenas um login ativo por vez é permitido.",
+          ? "Otro dispositivo del mismo tipo inició sesión. Su plan Pro permite 1 celular + 1 computadora a la vez."
+          : "Outro aparelho do mesmo tipo conectou na sua conta. O plano Pro permite 1 celular + 1 computador simultâneos."
+        : lang === "en"
+        ? "Your account was signed in on another device. Only one active login at a time is allowed."
+        : lang === "es"
+        ? "Su cuenta se inició en otro dispositivo. Solo se permite una sesión activa a la vez."
+        : "Sua conta foi conectada em outro dispositivo. Apenas um login ativo por vez é permitido.",
     });
     return;
   }
@@ -1540,7 +1693,7 @@ async function requireActiveSubscriptionOrTrial(
 
       res.locals.userAccess = {
         allowed: true,
-        subscriptionStatus: billing.subscriptionStatus,
+        subscriptionStatus: isProMultiDevice ? "active" : billing.subscriptionStatus,
         daysRemaining: billing.daysRemaining,
         expiresAtMs: billing.expiresAtMs,
         cachedAt: Date.now(),
@@ -1548,6 +1701,18 @@ async function requireActiveSubscriptionOrTrial(
       next();
       return;
     } catch (err) {
+      if (isProMultiDevice) {
+        const grant = getProGrantInfo(authUser.email);
+        res.locals.userAccess = {
+          allowed: true,
+          subscriptionStatus: "active",
+          daysRemaining: grant.daysRemaining ?? 30,
+          expiresAtMs: grant.expiresAtMs,
+          cachedAt: Date.now(),
+        } satisfies CachedUserAccess;
+        next();
+        return;
+      }
       console.error("Erro ao validar assinatura Stripe no servidor:", err);
       res.status(503).json({
         error:
@@ -1559,6 +1724,17 @@ async function requireActiveSubscriptionOrTrial(
       });
       return;
     }
+  }
+
+  if (isProMultiDevice) {
+    res.locals.userAccess = {
+      allowed: true,
+      subscriptionStatus: "active",
+      daysRemaining: 30,
+      cachedAt: Date.now(),
+    } satisfies CachedUserAccess;
+    next();
+    return;
   }
 
   try {
@@ -2135,6 +2311,27 @@ async function startServer() {
 
       const stripe = getStripeClient();
       if (!stripe) {
+        const proGrant = getProGrantInfo(authUser.email);
+        if (proGrant.active) {
+          const isTimedTrial =
+            proGrant.kind === "timed_trial" && typeof proGrant.expiresAtMs === "number";
+          const endIso = isTimedTrial ? new Date(proGrant.expiresAtMs!).toISOString() : undefined;
+          res.json({
+            stripeConfigured: false,
+            hasAccess: true,
+            subscriptionStatus: isTimedTrial ? "trial" : "active",
+            daysRemaining: proGrant.daysRemaining ?? 30,
+            eligibleForTrial: false,
+            cancelAtPeriodEnd: false,
+            currentPeriodEnd: endIso,
+            trialEnd: endIso,
+            billingPhase: isTimedTrial ? "trial" : "recurring_monthly",
+            expiresAtMs: isTimedTrial ? proGrant.expiresAtMs : undefined,
+            planTier: "pro",
+            multiDeviceSyncEnabled: true,
+          } satisfies ServerBillingSnapshot);
+          return;
+        }
         try {
           const access = await fetchUserAccessFromFirestore(authUser.uid, idToken);
           res.json({
@@ -2169,6 +2366,34 @@ async function startServer() {
         });
         res.json(snapshot);
       } catch (err) {
+        const proGrant = getProGrantInfo(authUser.email);
+        if (proGrant.active) {
+          const isTimedTrial =
+            proGrant.kind === "timed_trial" && typeof proGrant.expiresAtMs === "number";
+          const endIso = isTimedTrial ? new Date(proGrant.expiresAtMs!).toISOString() : undefined;
+          res.json(
+            withLocalizedRegionDisplays(
+              {
+                stripeConfigured: true,
+                hasAccess: true,
+                subscriptionStatus: isTimedTrial ? "trial" : "active",
+                daysRemaining: proGrant.daysRemaining ?? 30,
+                eligibleForTrial: false,
+                cancelAtPeriodEnd: false,
+                currentPeriodEnd: endIso,
+                trialEnd: endIso,
+                billingPhase: isTimedTrial ? "trial" : "recurring_monthly",
+                expiresAtMs: isTimedTrial ? proGrant.expiresAtMs : undefined,
+                region: "br",
+                currency: "brl",
+                planTier: "pro",
+                multiDeviceSyncEnabled: true,
+              },
+              lang
+            )
+          );
+          return;
+        }
         console.error("Erro ao consultar /api/billing/status:", err);
         const { statusCode, message } = formatFriendlyStripeError(err, lang, "status");
         res.status(statusCode).json({ error: message });
@@ -3087,6 +3312,7 @@ async function startServer() {
           exam,
           inputMode,
           imageDataUrl,
+          imageDataUrls,
           customFindingText,
           language,
         } = req.body as {
@@ -3094,6 +3320,7 @@ async function startServer() {
           exam?: ExamContextPayload;
           inputMode?: "CAMERA_IMAGE" | "TEXT_FINDING";
           imageDataUrl?: string;
+          imageDataUrls?: string[];
           customFindingText?: string;
           language?: AppLang;
         };
@@ -3126,19 +3353,54 @@ async function startServer() {
           return;
         }
 
-        if (imageDataUrl) {
-          const parsedImg = parseDataUrl(imageDataUrl);
+        if (imageDataUrls !== undefined && !Array.isArray(imageDataUrls)) {
+          res.status(400).json({ error: "Lista de imagens inválida." });
+          return;
+        }
+
+        const rawImageList: string[] = [];
+        if (Array.isArray(imageDataUrls) && imageDataUrls.length > 0) {
+          for (const item of imageDataUrls) {
+            if (typeof item !== "string" || !item.startsWith("data:image/")) {
+              res.status(400).json({ error: "Formato de imagem inválido." });
+              return;
+            }
+            if (!rawImageList.includes(item)) {
+              rawImageList.push(item);
+            }
+          }
+        } else if (imageDataUrl) {
+          rawImageList.push(imageDataUrl);
+        }
+
+        const MAX_EXAM_IMAGES = 8;
+        if (rawImageList.length > MAX_EXAM_IMAGES) {
+          res.status(400).json({
+            error:
+              lang === "en"
+                ? `You can attach up to ${MAX_EXAM_IMAGES} photos per report.`
+                : lang === "es"
+                ? `Puede adjuntar hasta ${MAX_EXAM_IMAGES} fotos por informe.`
+                : `Você pode anexar no máximo ${MAX_EXAM_IMAGES} fotos por laudo.`,
+          });
+          return;
+        }
+
+        const parsedImages: Array<{ mimeType: string; data: string }> = [];
+        for (const imgUrl of rawImageList) {
+          const parsedImg = parseDataUrl(imgUrl);
           if (!parsedImg || estimateBase64Bytes(parsedImg.data) > MAX_IMAGE_BYTES) {
             res.status(413).json({
               error:
                 lang === "en"
-                  ? "The uploaded image exceeds the 8 MB limit. Please capture or upload a smaller image."
+                  ? "One of the uploaded images exceeds the 8 MB limit. Please capture or upload a smaller image."
                   : lang === "es"
-                  ? "La imagen enviada supera el límite de 8 MB. Envíe una imagen más ligera."
-                  : "A imagem enviada excede o limite de 8 MB. Envie uma imagem menor.",
+                  ? "Una de las imágenes enviadas supera el límite de 8 MB. Envíe una imagen más ligera."
+                  : "Uma das imagens enviadas excede o limite de 8 MB. Envie uma imagem menor.",
             });
             return;
           }
+          parsedImages.push(parsedImg);
         }
 
         const uid = (res.locals.authUser as { uid: string }).uid;
@@ -3153,10 +3415,17 @@ async function startServer() {
 
         const ai = getAiClient();
       const contextText = buildPatientContextText(patient, exam);
+      const imageCount = parsedImages.length;
       const findingDescription =
         customFindingText?.trim() ||
         exam?.manualFindingText?.trim() ||
-        (lang === "en"
+        (imageCount > 1
+          ? lang === "en"
+            ? `Analyze all ${imageCount} attached ultrasound images from the same exam in correlation with the clinical context and integrate all findings and measurements into one unified report.`
+            : lang === "es"
+            ? `Analizar las ${imageCount} imágenes ecográficas adjuntas del mismo estudio en correlación con el contexto clínico e integrar todos los hallazgos y mediciones en un único informe.`
+            : `Analisar todas as ${imageCount} imagens ecográficas anexadas do mesmo exame em correlação com o quadro clínico, integrando todos os achados e medidas em um único laudo.`
+          : lang === "en"
           ? "Analyze the attached ultrasound image in correlation with the clinical context."
           : lang === "es"
           ? "Analizar la imagen ecográfica adjunta en correlación con el contexto clínico."
@@ -3224,10 +3493,21 @@ DIRETRIZES OBRIGATÓRIAS:
           : `\nESTRUTURAS E MEDIÇÕES OBRIGATÓRIAS REGISTRADAS NA IMAGEM PELO MÉDICO: ${viewerMeasurementsText}\nInclua OBRIGATORIAMENTE todas as estruturas e medições acima na Seção 2 ("findings[].measurements" e "findings[].description") e cite os achados/dimensões relevantes na Seção 3 ("diagnosticImpression"), sem omitir nem alterar os dados informados.`
         : "";
 
+      const multiImageNote =
+        imageCount > 1
+          ? lang === "en"
+            ? `\nMULTIPLE IMAGES ATTACHED (${imageCount} ultrasound views of the same exam): Carefully inspect EVERY image (Image 1 to Image ${imageCount}), extract all visible structures, findings, Doppler signals, and on-screen caliper measurements from each view, and synthesize them cohesively without duplicating structures in Section 2 ("findings") or Section 3 ("diagnosticImpression").`
+            : lang === "es"
+            ? `\nMÚLTIPLES IMÁGENES ADJUNTAS (${imageCount} planos ecográficos del mismo estudio): Inspeccione cuidadosamente TODAS las imágenes (Imagen 1 a Imagen ${imageCount}), extraiga todas las estructuras, hallazgos, señales Doppler y mediciones visibles en cada plano e intégrelos de forma coherente y sin duplicaciones en la Sección 2 ("findings") y en la Sección 3 ("diagnosticImpression").`
+            : `\nMÚLTIPLAS IMAGENS ANEXADAS (${imageCount} cortes/planos ecográficos do mesmo exame): Analise atentamente TODAS as imagens (Imagem 1 a Imagem ${imageCount}), extraia todas as estruturas, achados, sinais Doppler e medidas visíveis em cada foto e integre tudo de forma coesa e sem duplicações na Seção 2 ("findings") e na Seção 3 ("diagnosticImpression").`
+          : "";
+
       const userPrompt =
         lang === "en"
           ? `INPUT MODE: ${
-              inputMode === "CAMERA_IMAGE"
+              imageCount > 1
+                ? `${imageCount} ultrasound images provided by the physician`
+                : imageCount === 1
                 ? "Ultrasound image provided by the physician"
                 : "Text description of confirmed finding by the radiologist"
             }
@@ -3235,12 +3515,14 @@ DIRETRIZES OBRIGATÓRIAS:
 ${contextText}
 
 FINDINGS / RADIOLOGIST REQUEST:
-${findingDescription}${breastSeparationNote}${cervicometryFocusNote}${measurementsMandatoryNote}
+${findingDescription}${multiImageNote}${breastSeparationNote}${cervicometryFocusNote}${measurementsMandatoryNote}
 
 Generate the concise 4-section structured report in JSON matching the specified schema. Include both altered findings (if any) and normal regional structures in "findings". All descriptive fields MUST be in English.`
           : lang === "es"
           ? `MODO DE ENTRADA: ${
-              inputMode === "CAMERA_IMAGE"
+              imageCount > 1
+                ? `${imageCount} imágenes de Ultrasonografía enviadas por el médico`
+                : imageCount === 1
                 ? "Imagen de Ultrasonografía enviada por el médico"
                 : "Descripción textual de hallazgo confirmado por el médico"
             }
@@ -3248,11 +3530,13 @@ Generate the concise 4-section structured report in JSON matching the specified 
 ${contextText}
 
 HALLAZGOS / SOLICITUD DEL MÉDICO:
-${findingDescription}${breastSeparationNote}${cervicometryFocusNote}${measurementsMandatoryNote}
+${findingDescription}${multiImageNote}${breastSeparationNote}${cervicometryFocusNote}${measurementsMandatoryNote}
 
 Genere el informe estructurado conciso de 4 secciones en JSON según el esquema especificado. Incluya tanto los hallazgos alterados (si los hay) como las estructuras regionales normales en "findings". Todos los campos descriptivos DEBEN estar en español.`
           : `MODO DE ENTRADA: ${
-              inputMode === "CAMERA_IMAGE"
+              imageCount > 1
+                ? `${imageCount} imagens de Ultrassonografia enviadas pelo médico`
+                : imageCount === 1
                 ? "Imagem de Ultrassonografia enviada pelo médico"
                 : "Descrição textual de achado confirmado pelo radiologista"
             }
@@ -3260,7 +3544,7 @@ Genere el informe estructurado conciso de 4 secciones en JSON según el esquema 
 ${contextText}
 
 ACHADOS / SOLICITAÇÃO DO RADIOLOGISTA:
-${findingDescription}${breastSeparationNote}${cervicometryFocusNote}${measurementsMandatoryNote}
+${findingDescription}${multiImageNote}${breastSeparationNote}${cervicometryFocusNote}${measurementsMandatoryNote}
 
 Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o schema especificado, incluindo eventuais achados alterados e as demais estruturas normais da região em "findings".`;
 
@@ -3269,21 +3553,17 @@ Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o sche
         | { inlineData: { mimeType: string; data: string } }
       > = [];
 
-      if (imageDataUrl) {
-        const parsed = parseDataUrl(imageDataUrl);
-        if (parsed) {
-          parts.push({
-            inlineData: {
-              mimeType: parsed.mimeType,
-              data: parsed.data,
-            },
-          });
-        }
+      for (const parsedImg of parsedImages) {
+        parts.push({
+          inlineData: {
+            mimeType: parsedImg.mimeType,
+            data: parsedImg.data,
+          },
+        });
       }
       parts.push({ text: userPrompt });
 
-      const isImageAnalysis =
-        inputMode === "CAMERA_IMAGE" && Boolean(imageDataUrl);
+      const isImageAnalysis = parsedImages.length > 0;
       const primaryExamModel = isImageAnalysis
         ? PRIMARY_CLINICAL_MODEL
         : FALLBACK_FAST_MODEL;
@@ -3296,8 +3576,8 @@ Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o sche
         primaryModel: primaryExamModel,
         fallbackModel: fallbackExamModel,
         contents: { parts },
-        timeoutMs: isImageAnalysis ? 28_000 : 18_000,
-        retryBudgetMs: isImageAnalysis ? 18_000 : 12_000,
+        timeoutMs: imageCount > 4 ? 45_000 : imageCount > 1 ? 38_000 : isImageAnalysis ? 28_000 : 18_000,
+        retryBudgetMs: imageCount > 4 ? 28_000 : imageCount > 1 ? 24_000 : isImageAnalysis ? 18_000 : 12_000,
         config: isImageAnalysis
           ? {
               systemInstruction,
@@ -4091,7 +4371,7 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
       "reels",
       "broll-doctor-closing.jpg"
     );
-    const appIconPath = path.join(__dirname, "public", "assets", "ultrai-med-icon.jfif");
+    const appIconPath = path.join(__dirname, "public", "pwa-512x512.png");
 
     void (async () => {
       try {
@@ -4172,6 +4452,16 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
     });
   });
 
+  // Garante Content-Type válido (image/png) mesmo para caches antigos que ainda peçam o ícone .jfif
+  app.get("/assets/ultrai-med-icon.jfif", (_req: Request, res: Response) => {
+    const distPngPath = path.join(__dirname, "dist", "pwa-192x192.png");
+    const publicPngPath = path.join(__dirname, "public", "pwa-192x192.png");
+    const targetPath = fs.existsSync(distPngPath) ? distPngPath : publicPngPath;
+    res.setHeader("Content-Type", "image/png");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.sendFile(targetPath);
+  });
+
   // Vite middleware para desenvolvimento, ou arquivos estáticos em produção
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
@@ -4202,7 +4492,13 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
           transformed,
           resolveTrustedOrigin(req)
         );
-        res.status(200).set({ "Content-Type": "text/html" }).end(withSocialMeta);
+        res
+          .status(200)
+          .set({
+            "Content-Type": "text/html",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+          })
+          .end(withSocialMeta);
       } catch (err) {
         vite.ssrFixStacktrace(err as Error);
         next(err);
@@ -4214,8 +4510,23 @@ ${reportSummary ? `\nLAUDO ATUAL GERADO:\n${reportSummary}` : ""}`;
     const cachedDistHtml = fs.existsSync(distHtmlPath)
       ? fs.readFileSync(distHtmlPath, "utf-8")
       : "";
-    app.use(express.static(distPath, { index: false }));
+    app.use(
+      express.static(distPath, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (base === "sw.js" || base === "manifest.webmanifest" || base.endsWith(".html")) {
+            res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          } else if (base.endsWith(".png") || base.endsWith(".ico")) {
+            res.setHeader("Cache-Control", "public, max-age=3600");
+          }
+        },
+      })
+    );
     app.get("*", (req: Request, res: Response) => {
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       if (!cachedDistHtml) {
         res.sendFile(distHtmlPath);
         return;

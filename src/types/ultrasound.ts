@@ -36,6 +36,8 @@ export interface ExamMeasurement {
   source: 'caliper' | 'manual';
 }
 
+export const MAX_EXAM_IMAGES = 8;
+
 export interface UltrasoundExam {
   id: string;
   patientId: string;
@@ -43,6 +45,20 @@ export interface UltrasoundExam {
   status: 'PENDING' | 'REPORTED';
   transducer: TransducerType | '';
   capturedImageUrl?: string;
+  capturedImageUrls?: string[];
   manualFindingText?: string;
   viewerMeasurements?: ExamMeasurement[];
+}
+
+export function getExamImages(
+  exam?: Pick<UltrasoundExam, 'capturedImageUrl' | 'capturedImageUrls'> | null
+): string[] {
+  if (!exam) return [];
+  if (Array.isArray(exam.capturedImageUrls) && exam.capturedImageUrls.length > 0) {
+    return exam.capturedImageUrls.filter((u): u is string => typeof u === 'string' && u.length > 0);
+  }
+  if (typeof exam.capturedImageUrl === 'string' && exam.capturedImageUrl.length > 0) {
+    return [exam.capturedImageUrl];
+  }
+  return [];
 }

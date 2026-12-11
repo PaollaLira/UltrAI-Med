@@ -6,6 +6,10 @@ export type BillingRegion = 'br' | 'latam' | 'us' | 'eu';
 
 export type BillingCurrency = 'brl' | 'usd' | 'eur';
 
+export type DeviceSlot = 'mobile' | 'desktop';
+
+export type PlanTier = 'essential' | 'pro';
+
 export interface BillingStatusSnapshot {
   stripeConfigured: boolean;
   hasAccess: boolean;
@@ -23,6 +27,8 @@ export interface BillingStatusSnapshot {
   monthlyDisplay?: string;
   trialExtensionUsed?: boolean;
   firstMonthDiscountApplied?: boolean;
+  planTier?: PlanTier;
+  multiDeviceSyncEnabled?: boolean;
 }
 
 export type TrialCancelReason =
@@ -70,6 +76,9 @@ export interface AuthSession {
   monthlyDisplay?: string;
   trialExtensionUsed?: boolean;
   firstMonthDiscountApplied?: boolean;
+  planTier?: PlanTier;
+  multiDeviceSyncEnabled?: boolean;
+  deviceSlot?: DeviceSlot;
 }
 
 export interface ExpiredAccountPreview {

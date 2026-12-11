@@ -3,7 +3,7 @@ import { UltrasoundSpecialty, TransducerType } from '../../types/ultrasound';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { AppLanguage } from '../../i18n/translations';
 import { cameraService } from '../../services/cameraService';
-import { Camera, FileText, CheckCircle, Wand2, User, MessageSquare, Upload, Loader2, Sparkles, X } from 'lucide-react';
+import { Camera, FileText, CheckCircle, Wand2, User, MessageSquare, Upload, Loader2, Sparkles, X, Plus } from 'lucide-react';
 import { BrandLoader } from '../common/BrandLoader';
 
 interface FindingInputAreaProps {
@@ -26,9 +26,15 @@ interface FindingInputAreaProps {
   textFinding: string;
   onChangeTextFinding: (text: string) => void;
   hasCapturedImage: boolean;
+  capturedImages?: string[];
+  activeImageIndex?: number;
+  maxImages?: number;
+  onSelectImageIndex?: (index: number) => void;
+  onRemoveImage?: (index: number) => void;
   imageViewer?: React.ReactNode;
   onOpenLiveCamera: () => void;
   onUploadImage: (imageDataUrl: string) => void;
+  onUploadImages?: (imageDataUrls: string[]) => void;
   onAnalyze: () => void;
   isAnalyzing: boolean;
   isExtractingImageFields?: boolean;
@@ -391,9 +397,15 @@ export const FindingInputArea: React.FC<FindingInputAreaProps> = ({
   textFinding,
   onChangeTextFinding,
   hasCapturedImage,
+  capturedImages = [],
+  activeImageIndex = 0,
+  maxImages = 8,
+  onSelectImageIndex,
+  onRemoveImage,
   imageViewer,
   onOpenLiveCamera,
   onUploadImage,
+  onUploadImages,
   onAnalyze,
   isAnalyzing,
   isExtractingImageFields = false,
@@ -406,21 +418,67 @@ export const FindingInputArea: React.FC<FindingInputAreaProps> = ({
 }) => {
   const { lang, t } = useLanguage();
   const photoUploadRef = useRef<HTMLInputElement>(null);
+  const remainingPhotoSlots = Math.max(0, maxImages - capturedImages.length);
+  const canAddMorePhotos = remainingPhotoSlots > 0;
 
   const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
     e.target.value = '';
+
+    const allowedFiles = files.slice(0, Math.max(1, remainingPhotoSlots));
     try {
-      const compressed = await cameraService.compressImageFile(file);
-      onUploadImage(compressed);
+      const compressedList = await Promise.all(
+        allowedFiles.map((file) => cameraService.compressImageFile(file))
+      );
+      const validList = compressedList.filter((url) => typeof url === 'string' && url.length > 0);
+      if (validList.length === 0) return;
+
+      if (onUploadImages) {
+        onUploadImages(validList);
+      } else {
+        onUploadImage(validList[0]);
+      }
     } catch (err) {
       console.error('Erro ao carregar foto do exame:', err);
     }
   };
 
-  const handleApplyPresetPhrase = (phrase: string) => {
-    onChangeTextFinding(phrase);
+  const isShortcutSelected = (phrase: string): boolean => {
+    const trimmedPhrase = phrase.trim();
+    if (!trimmedPhrase) return false;
+    return textFinding
+      .split('\n')
+      .some((line) => line.trim() === trimmedPhrase);
+  };
+
+  const handleTogglePresetPhrase = (phrase: string, isNormalShortcut = false) => {
+    const trimmedPhrase = phrase.trim();
+    if (!trimmedPhrase) return;
+
+    const normalTrimmed = t.findingInput.noFindingsShortcut.trim();
+    const currentLines = textFinding
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+
+    const alreadyIncluded = currentLines.includes(trimmedPhrase);
+
+    if (alreadyIncluded) {
+      const remaining = currentLines.filter((l) => l !== trimmedPhrase);
+      onChangeTextFinding(remaining.join('\n'));
+      return;
+    }
+
+    if (isNormalShortcut) {
+      // Clicking "Normal" clears conflicting altered findings or toggles cleanly
+      onChangeTextFinding(trimmedPhrase);
+      return;
+    }
+
+    // Adding an altered/specific finding removes the "Normal / No significant findings" line if present
+    const cleanedLines = currentLines.filter((l) => l !== normalTrimmed);
+    onChangeTextFinding([...cleanedLines, trimmedPhrase].join('\n'));
   };
 
   const handleCpfInput = (raw: string) => {
@@ -490,36 +548,83 @@ export const FindingInputArea: React.FC<FindingInputAreaProps> = ({
         ref={photoUploadRef}
         type="file"
         accept="image/*"
+        multiple
         onChange={handlePhotoFileChange}
         className="hidden"
       />
 
       {/* Mode A: Camera Capture & Photo Upload (positioned first so photo auto-fills patient fields below) */}
-      {inputMode === 'CAMERA_IMAGE' &&
+      {(inputMode === 'CAMERA_IMAGE' || hasCapturedImage) &&
         (hasCapturedImage ? (
-          <div className="mb-4 px-3.5 py-2.5 rounded-xl border border-teal-200/80 dark:border-teal-800/60 bg-teal-50/70 dark:bg-teal-950/30 flex flex-wrap items-center justify-between gap-2">
+          <div className="mb-3 px-3.5 py-2.5 rounded-xl border border-teal-200/80 dark:border-teal-800/60 bg-teal-50/70 dark:bg-teal-950/30 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <CheckCircle className="w-4 h-4 text-teal-600 dark:text-cyan-400 shrink-0" />
               <span className="text-xs font-semibold text-teal-900 dark:text-cyan-200 truncate">
-                {t.findingInput.photoLoaded}
+                {capturedImages.length > 1
+                  ? lang === 'en'
+                    ? `${capturedImages.length}/${maxImages} photos attached to this report`
+                    : lang === 'es'
+                      ? `${capturedImages.length}/${maxImages} fotos adjuntas en este informe`
+                      : `${capturedImages.length}/${maxImages} fotos anexadas neste laudo`
+                  : `${t.findingInput.photoLoaded} (1/${maxImages})`}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={onOpenLiveCamera}
-                className="px-2.5 py-1.5 rounded-lg bg-teal-800 hover:bg-teal-700 text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
+                disabled={!canAddMorePhotos}
+                className="px-2.5 py-1.5 rounded-lg bg-teal-800 hover:bg-teal-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
+                title={
+                  canAddMorePhotos
+                    ? lang === 'en'
+                      ? 'Take another photo for this same report'
+                      : lang === 'es'
+                        ? 'Tomar otra foto para este mismo informe'
+                        : 'Tirar outra foto para este mesmo laudo'
+                    : lang === 'en'
+                      ? `Maximum of ${maxImages} photos reached`
+                      : lang === 'es'
+                        ? `Máximo de ${maxImages} fotos alcanzado`
+                        : `Limite de ${maxImages} fotos atingido`
+                }
               >
                 <Camera className="w-3.5 h-3.5" />
-                <span>{t.findingInput.openCameraBtn}</span>
+                <span>
+                  {lang === 'en'
+                    ? '+ Take Photo'
+                    : lang === 'es'
+                      ? '+ Tomar Foto'
+                      : '+ Tirar Foto'}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => photoUploadRef.current?.click()}
-                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+                disabled={!canAddMorePhotos}
+                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+                title={
+                  canAddMorePhotos
+                    ? lang === 'en'
+                      ? 'Add one or more photos from gallery'
+                      : lang === 'es'
+                        ? 'Añadir una o más fotos desde la galería'
+                        : 'Adicionar uma ou mais fotos da galeria'
+                    : lang === 'en'
+                      ? `Maximum of ${maxImages} photos reached`
+                      : lang === 'es'
+                        ? `Máximo de ${maxImages} fotos alcanzado`
+                        : `Limite de ${maxImages} fotos atingido`
+                }
               >
                 <Upload className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400" />
-                <span>{t.findingInput.changePhoto}</span>
+                <span>
+                  {lang === 'en'
+                    ? '+ Add Photo'
+                    : lang === 'es'
+                      ? '+ Añadir Foto'
+                      : '+ Adicionar Foto'}
+                </span>
               </button>
             </div>
           </div>
@@ -533,7 +638,14 @@ export const FindingInputArea: React.FC<FindingInputAreaProps> = ({
                 {t.findingInput.photoCaptureTitle}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mt-0.5">
-                {t.findingInput.photoCaptureDesc}
+                {t.findingInput.photoCaptureDesc}{' '}
+                <span className="font-medium text-teal-700 dark:text-cyan-400">
+                  {lang === 'en'
+                    ? `(Up to ${maxImages} photos per report)`
+                    : lang === 'es'
+                      ? `(Hasta ${maxImages} fotos por informe)`
+                      : `(Até ${maxImages} fotos por laudo)`}
+                </span>
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2 w-full sm:w-auto">
@@ -556,6 +668,99 @@ export const FindingInputArea: React.FC<FindingInputAreaProps> = ({
             </div>
           </div>
         ))}
+
+      {/* Multi-photo thumbnail strip */}
+      {capturedImages.length > 0 && (
+        <div className="mb-3 flex items-center gap-2 overflow-x-auto pb-1">
+          {capturedImages.map((imgUrl, idx) => {
+            const isSelected = idx === activeImageIndex;
+            const photoLabel =
+              lang === 'en'
+                ? `Photo ${idx + 1}`
+                : lang === 'es'
+                  ? `Foto ${idx + 1}`
+                  : `Foto ${idx + 1}`;
+            return (
+              <div
+                key={`thumb-${idx}-${imgUrl.length}`}
+                className={`relative shrink-0 rounded-lg overflow-hidden border-2 transition-all bg-black ${
+                  isSelected
+                    ? 'border-teal-600 dark:border-cyan-400 ring-2 ring-teal-500/30'
+                    : 'border-slate-200 dark:border-slate-700 opacity-80 hover:opacity-100'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectImageIndex?.(idx)}
+                  className="block w-16 h-14 sm:w-20 sm:h-16 focus:outline-none"
+                  aria-label={photoLabel}
+                >
+                  <img
+                    src={imgUrl}
+                    alt={photoLabel}
+                    className="w-full h-full object-cover"
+                  />
+                  <span
+                    className={`absolute bottom-0 inset-x-0 text-[9px] font-bold text-center py-0.5 leading-none ${
+                      isSelected
+                        ? 'bg-teal-700/90 text-white'
+                        : 'bg-black/70 text-slate-200'
+                    }`}
+                  >
+                    {photoLabel}
+                  </span>
+                </button>
+                {onRemoveImage && (
+                  <button
+                    type="button"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      onRemoveImage(idx);
+                    }}
+                    aria-label={
+                      lang === 'en'
+                        ? `Remove ${photoLabel}`
+                        : lang === 'es'
+                          ? `Eliminar ${photoLabel}`
+                          : `Remover ${photoLabel}`
+                    }
+                    title={
+                      lang === 'en'
+                        ? `Remove ${photoLabel}`
+                        : lang === 'es'
+                          ? `Eliminar ${photoLabel}`
+                          : `Remover ${photoLabel}`
+                    }
+                    className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/75 hover:bg-rose-600 text-white flex items-center justify-center transition-colors"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+          {canAddMorePhotos && (
+            <button
+              type="button"
+              onClick={() => photoUploadRef.current?.click()}
+              className="shrink-0 w-16 h-14 sm:w-20 sm:h-16 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-teal-600 dark:hover:border-cyan-400 bg-slate-50 dark:bg-slate-800/50 hover:bg-teal-50/50 dark:hover:bg-teal-950/30 text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-cyan-300 flex flex-col items-center justify-center gap-0.5 transition-colors"
+              title={
+                lang === 'en'
+                  ? 'Add another photo from gallery'
+                  : lang === 'es'
+                    ? 'Añadir otra foto desde la galería'
+                    : 'Adicionar mais uma foto'
+              }
+            >
+              <Plus className="w-4 h-4" />
+              <span className="text-[9px] font-semibold leading-none">
+                {lang === 'en' ? 'Add' : lang === 'es' ? 'Añadir' : 'Mais'}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
 
       {isExtractingImageFields && (
         <div className="mb-4 px-3.5 py-2 rounded-xl border border-cyan-200/80 dark:border-cyan-800/60 bg-cyan-50/70 dark:bg-cyan-950/30 flex items-center gap-2 text-xs text-teal-900 dark:text-cyan-200">
@@ -765,36 +970,77 @@ export const FindingInputArea: React.FC<FindingInputAreaProps> = ({
         </div>
       </div>
 
-      {/* Quick Clinical Shortcuts */}
+      {/* Quick Clinical Shortcuts (multi-select composable) */}
       <div className="mb-3">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
-          <Wand2 className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
-          <span>{t.findingInput.quickShortcuts}</span>
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+          <div className="flex items-center gap-1.5">
+            <Wand2 className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+            <span>{t.findingInput.quickShortcuts}</span>
+          </div>
+          <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+            {lang === 'en'
+              ? 'Select one or more to combine'
+              : lang === 'es'
+                ? 'Seleccione uno o más para combinar'
+                : 'Toque em um ou mais para compor'}
+          </span>
         </div>
         <div className="space-y-1.5">
-          <button
-            type="button"
-            onClick={() => handleApplyPresetPhrase(t.findingInput.noFindingsShortcut)}
-            className="w-full text-left p-2 rounded-lg text-xs bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700/60 transition-colors text-slate-700 dark:text-slate-300"
-          >
-            <span className="font-semibold text-emerald-700 dark:text-emerald-400 mr-1.5">
-              {t.findingInput.normalPrefix}:
-            </span>
-            {t.findingInput.noFindingsShortcut}
-          </button>
-          {quickPhrasesForSpecialty?.map((phrase, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => handleApplyPresetPhrase(phrase)}
-              className="w-full text-left p-2 rounded-lg text-xs bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700/60 transition-colors text-slate-700 dark:text-slate-300 line-clamp-2"
-            >
-              <span className="font-semibold text-teal-700 dark:text-cyan-400 mr-1.5">
-                {t.findingInput.optionPrefix} {idx + 1}:
-              </span>
-              {phrase}
-            </button>
-          ))}
+          {(() => {
+            const normalSelected = isShortcutSelected(t.findingInput.noFindingsShortcut);
+            return (
+              <button
+                type="button"
+                aria-pressed={normalSelected}
+                onClick={() => handleTogglePresetPhrase(t.findingInput.noFindingsShortcut, true)}
+                className={`w-full text-left p-2 rounded-lg text-xs border transition-colors flex items-start justify-between gap-2 ${
+                  normalSelected
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400 dark:border-emerald-700 text-emerald-950 dark:text-emerald-100'
+                    : 'bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800 border-slate-200/80 dark:border-slate-700/60 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <span className="min-w-0">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400 mr-1.5">
+                    {t.findingInput.normalPrefix}:
+                  </span>
+                  {t.findingInput.noFindingsShortcut}
+                </span>
+                {normalSelected ? (
+                  <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                )}
+              </button>
+            );
+          })()}
+          {quickPhrasesForSpecialty?.map((phrase, idx) => {
+            const selected = isShortcutSelected(phrase);
+            return (
+              <button
+                key={idx}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => handleTogglePresetPhrase(phrase, false)}
+                className={`w-full text-left p-2 rounded-lg text-xs border transition-colors flex items-start justify-between gap-2 ${
+                  selected
+                    ? 'bg-teal-50 dark:bg-teal-950/45 border-teal-500 dark:border-cyan-500/70 text-teal-950 dark:text-cyan-100'
+                    : 'bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800 border-slate-200/80 dark:border-slate-700/60 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <span className="min-w-0 line-clamp-2">
+                  <span className="font-semibold text-teal-700 dark:text-cyan-400 mr-1.5">
+                    {t.findingInput.optionPrefix} {idx + 1}:
+                  </span>
+                  {phrase}
+                </span>
+                {selected ? (
+                  <CheckCircle className="w-4 h-4 text-teal-600 dark:text-cyan-400 shrink-0 mt-0.5" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 

@@ -48,11 +48,13 @@ export class ChatService {
     let response!: Response;
     let rawBody = '';
     for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 50_000) : null;
       try {
         response = await fetch('/api/chat', {
           method: 'POST',
           headers: requestHeaders,
-          signal: AbortSignal.timeout(50_000),
+          ...(controller ? { signal: controller.signal } : {}),
           body: JSON.stringify({
             messages: params.messages.map((m) => ({
               role: m.role,
@@ -81,6 +83,8 @@ export class ChatService {
           );
         }
         throw err;
+      } finally {
+        if (timeoutId !== null) clearTimeout(timeoutId);
       }
 
       rawBody = await response.text();

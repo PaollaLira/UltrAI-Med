@@ -36,11 +36,20 @@ class AiRadiologyEngine {
     options: {
       inputMode: 'CAMERA_IMAGE' | 'TEXT_FINDING';
       imageDataUrl?: string;
+      imageDataUrls?: string[];
       customFindingText?: string;
       language?: AppLanguage;
     }
   ): Promise<StandardizedRadiologyReport> {
     const lang = options.language || 'pt';
+    const normalizedImageUrls = (
+      options.imageDataUrls && options.imageDataUrls.length > 0
+        ? options.imageDataUrls
+        : options.imageDataUrl
+          ? [options.imageDataUrl]
+          : []
+    ).filter((u): u is string => typeof u === 'string' && u.length > 0);
+
     const token = await authService.getIdToken();
     if (!token) {
       throw new Error(
@@ -64,16 +73,19 @@ class AiRadiologyEngine {
     let response!: Response;
     let rawBody = '';
     for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 95_000) : null;
       try {
         response = await fetch('/api/analyze-exam', {
           method: 'POST',
           headers: requestHeaders,
-          signal: AbortSignal.timeout(85_000),
+          ...(controller ? { signal: controller.signal } : {}),
           body: JSON.stringify({
             patient,
             exam,
             inputMode: options.inputMode,
-            imageDataUrl: options.imageDataUrl,
+            imageDataUrl: normalizedImageUrls[0],
+            imageDataUrls: normalizedImageUrls.length > 0 ? normalizedImageUrls : undefined,
             customFindingText: options.customFindingText,
             language: lang,
           }),
@@ -92,6 +104,8 @@ class AiRadiologyEngine {
           );
         }
         throw err;
+      } finally {
+        if (timeoutId !== null) clearTimeout(timeoutId);
       }
 
       rawBody = await response.text();
@@ -184,11 +198,15 @@ class AiRadiologyEngine {
       requestHeaders['X-Session-Id'] = sessionId;
     }
 
+    const extractController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const extractTimeoutId = extractController
+      ? setTimeout(() => extractController.abort(), 32_000)
+      : null;
     try {
       const response = await fetch('/api/extract-image-fields', {
         method: 'POST',
         headers: requestHeaders,
-        signal: AbortSignal.timeout(32_000),
+        ...(extractController ? { signal: extractController.signal } : {}),
         body: JSON.stringify({
           imageDataUrl,
           language,
@@ -240,6 +258,8 @@ class AiRadiologyEngine {
               ? 'Problema de conexión al leer los datos del monitor. Puede completar los campos manualmente.'
               : 'Falha de conexão ao ler os dados da foto. Você pode preencher os campos manualmente.',
       };
+    } finally {
+      if (extractTimeoutId !== null) clearTimeout(extractTimeoutId);
     }
   }
 }

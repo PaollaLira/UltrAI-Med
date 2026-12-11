@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   Lock,
   GraduationCap,
+  Images,
 } from 'lucide-react';
 
 interface StructuredReportViewProps {
@@ -23,6 +24,7 @@ interface StructuredReportViewProps {
   patient: Patient;
   session?: AuthSession | null;
   imageDataUrl?: string | null;
+  imageDataUrls?: string[];
   onUpdateReport?: (updated: StandardizedRadiologyReport) => void;
   justGenerated?: boolean;
 }
@@ -32,11 +34,19 @@ export const StructuredReportView: React.FC<StructuredReportViewProps> = ({
   patient,
   session,
   imageDataUrl,
+  imageDataUrls,
   onUpdateReport,
   justGenerated = false,
 }) => {
   const { lang, t } = useLanguage();
   const locale = lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'pt-BR';
+  const attachedImages = (
+    Array.isArray(imageDataUrls) && imageDataUrls.length > 0
+      ? imageDataUrls
+      : imageDataUrl
+        ? [imageDataUrl]
+        : []
+  ).filter((u): u is string => typeof u === 'string' && u.length > 0);
 
   const defaultLicense =
     lang === 'en'
@@ -189,7 +199,8 @@ Laudo emitido com suporte do UltrAI Med (Diretrizes Internacionais de Ultrassono
       physicianName,
       physicianCRM,
       isStudent: isStudentAccount,
-      imageDataUrl,
+      imageDataUrl: attachedImages[0] || imageDataUrl,
+      imageDataUrls: attachedImages,
       lang,
     });
     setPdfExported(true);
@@ -383,6 +394,53 @@ Laudo emitido com suporte do UltrAI Med (Diretrizes Internacionais de Ultrassono
             </span>
           </div>
         </div>
+
+        {/* Attached Ultrasound Images Grid (included in PDF) */}
+        {attachedImages.length > 0 && (
+          <div>
+            <h2 className="text-xs uppercase tracking-wider font-bold text-teal-800 dark:text-cyan-400 mb-2 flex items-center gap-1.5">
+              <Images className="w-3.5 h-3.5" />
+              <span>
+                {lang === 'en'
+                  ? `Ultrasound Photographic Record (${attachedImages.length})`
+                  : lang === 'es'
+                    ? `Registro Fotográfico Ecográfico (${attachedImages.length})`
+                    : `Registro Fotográfico Ecográfico (${attachedImages.length})`}
+              </span>
+            </h2>
+            <div
+              className={`grid gap-2.5 ${
+                attachedImages.length === 1
+                  ? 'grid-cols-1 max-w-md'
+                  : attachedImages.length === 2
+                    ? 'grid-cols-2'
+                    : 'grid-cols-2 sm:grid-cols-3'
+              }`}
+            >
+              {attachedImages.map((imgSrc, idx) => (
+                <figure
+                  key={`rep-img-${idx}-${imgSrc.length}`}
+                  className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-black flex flex-col"
+                >
+                  <div className="aspect-[4/3] w-full bg-black flex items-center justify-center overflow-hidden">
+                    <img
+                      src={imgSrc}
+                      alt={`${lang === 'en' ? 'Image' : lang === 'es' ? 'Imagen' : 'Imagem'} ${idx + 1}`}
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                  <figcaption className="px-2 py-1 text-[10px] font-medium text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/90 text-center">
+                    {lang === 'en'
+                      ? `Image ${idx + 1}`
+                      : lang === 'es'
+                        ? `Imagen ${idx + 1}`
+                        : `Imagem ${idx + 1}`}
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* 1. TECHNIQUE AND EXAM PROTOCOL */}
         <div>

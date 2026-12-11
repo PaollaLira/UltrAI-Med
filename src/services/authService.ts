@@ -27,9 +27,11 @@ import {
   BillingCurrency,
   BillingRegion,
   BillingStatusSnapshot,
+  DeviceSlot,
   ExpiredAccountPreview,
   LoginResult,
   PhysicianAccount,
+  PlanTier,
   RegisterResult,
   SubscriptionStatus,
   TrialCancelReason,
@@ -42,6 +44,75 @@ const ACTIVE_SESSION_ID_PREFIX = 'ultrai_med_active_session_id_v1_';
 const SESSION_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TRIAL_DAYS = 7;
+
+const PRO_MULTI_DEVICE_PILOT_EMAILS = new Set(['paollalira@outlook.com']);
+const PRO_TIMED_TRIAL_EXPIRY_MS: Record<string, number> = {
+  'mifacanha@hotmail.com': Date.parse('2026-12-14T15:30:00Z'),
+  'paollalira.tech@gmail.com': Date.parse('2026-12-14T15:30:00Z'),
+};
+
+interface ProGrantInfo {
+  active: boolean;
+  kind: 'pilot' | 'timed_trial' | 'none';
+  expiresAtMs?: number;
+  daysRemaining?: number;
+}
+
+export function getProGrantInfo(email?: string | null, now = Date.now()): ProGrantInfo {
+  if (!email) return { active: false, kind: 'none' };
+  const normalized = email.trim().toLowerCase();
+  if (PRO_MULTI_DEVICE_PILOT_EMAILS.has(normalized)) {
+    return { active: true, kind: 'pilot', daysRemaining: 30 };
+  }
+  const expiresAtMs = PRO_TIMED_TRIAL_EXPIRY_MS[normalized];
+  if (typeof expiresAtMs === 'number' && now < expiresAtMs) {
+    return {
+      active: true,
+      kind: 'timed_trial',
+      expiresAtMs,
+      daysRemaining: Math.max(1, Math.ceil((expiresAtMs - now) / DAY_MS)),
+    };
+  }
+  return { active: false, kind: 'none' };
+}
+
+export function isProMultiDevicePilotEmail(email?: string | null): boolean {
+  return getProGrantInfo(email).active;
+}
+
+export function detectCurrentDeviceSlot(): DeviceSlot {
+  if (typeof navigator === 'undefined') return 'desktop';
+
+  const navWithUAData = navigator as Navigator & {
+    userAgentData?: { mobile?: boolean };
+  };
+  if (navWithUAData.userAgentData?.mobile === true) {
+    return 'mobile';
+  }
+
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Windows Phone|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua)) {
+    return 'mobile';
+  }
+
+  // iPadOS Safari reports MacIntel platform while exposing multi-touch hardware
+  if (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1) {
+    return 'mobile';
+  }
+
+  // Touch-primary handheld/tablet hardware check using physical screen dimensions (not resizable viewport)
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches &&
+    (navigator.maxTouchPoints || 0) > 0 &&
+    Math.min(window.screen?.width || 9999, window.screen?.height || 9999) <= 1024
+  ) {
+    return 'mobile';
+  }
+
+  return 'desktop';
+}
 
 interface CachedAuthSessionPayload {
   session: AuthSession;
@@ -65,6 +136,10 @@ interface FirestoreUserProfileDoc {
   subscriptionEndsAt?: Timestamp;
   activeSessionId?: string;
   sessionUpdatedAt?: Timestamp;
+  activeMobileSessionId?: string;
+  mobileSessionUpdatedAt?: Timestamp;
+  activeDesktopSessionId?: string;
+  desktopSessionUpdatedAt?: Timestamp;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -224,6 +299,7 @@ class AuthService {
   private inMemorySessionIds = new Map<string, string>();
   private pendingSessionClaim = false;
   private inFlightClaim: { uid: string; promise: Promise<string> } | null = null;
+  private inFlightResolve: { uid: string; promise: Promise<AuthBootstrapState> } | null = null;
   private pendingSignedOutNotice: string | null = null;
   private ensureSessionWatcher: ((uid: string) => void) | null = null;
 
@@ -322,9 +398,10 @@ class AuthService {
     return `${ACTIVE_SESSION_ID_PREFIX}${uid}`;
   }
 
-  private generateSessionId(): string {
+  private generateSessionId(slot?: DeviceSlot): string {
+    const prefix = slot === 'mobile' ? 'mob' : slot === 'desktop' ? 'dsk' : 'sess';
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      return `sess_${crypto.randomUUID().replace(/-/g, '')}`;
+      return `${prefix}_${crypto.randomUUID().replace(/-/g, '')}`;
     }
     const bytes = new Uint8Array(16);
     if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -335,7 +412,7 @@ class AuthService {
       }
     }
     const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    return `sess_${hex}`;
+    return `${prefix}_${hex}`;
   }
 
   private getLocalSessionId(uid: string): string | null {
@@ -380,7 +457,28 @@ class AuthService {
     return this.getLocalSessionId(uid);
   }
 
-  private getSessionReplacedNotice(lang: AppLanguage): string {
+  private getSessionReplacedNotice(
+    lang: AppLanguage,
+    isProDualSlot = false,
+    slot?: DeviceSlot
+  ): string {
+    if (isProDualSlot) {
+      if (slot === 'mobile') {
+        return tr(
+          lang,
+          'Sua conta foi conectada em outro celular ou tablet. O plano UltrAI Med Pro permite 1 celular + 1 computador simultâneos — entre novamente para usar este aparelho.',
+          'Your account was signed in on another phone or tablet. UltrAI Med Pro allows 1 mobile + 1 computer simultaneously — sign in again to use this device.',
+          'Su cuenta se inició en otro celular o tablet. UltrAI Med Pro permite 1 celular + 1 computadora simultáneos — inicie sesión nuevamente para usar este dispositivo.'
+        );
+      }
+      return tr(
+        lang,
+        'Sua conta foi conectada em outro computador. O plano UltrAI Med Pro permite 1 celular + 1 computador simultâneos — entre novamente para usar este computador.',
+        'Your account was signed in on another computer. UltrAI Med Pro allows 1 mobile + 1 computer simultaneously — sign in again to use this computer.',
+        'Su cuenta se inició en otra computadora. UltrAI Med Pro permite 1 celular + 1 computadora simultáneos — inicie sesión nuevamente para usar esta computadora.'
+      );
+    }
+
     return tr(
       lang,
       'Sua conta foi conectada em outro dispositivo. Apenas um login ativo por vez é permitido — entre novamente para usar este aparelho.',
@@ -395,25 +493,42 @@ class AuthService {
     return notice || undefined;
   }
 
-  private async claimActiveSessionForUser(uid: string): Promise<string> {
+  private async claimActiveSessionForUser(uid: string, email?: string | null): Promise<string> {
     if (this.inFlightClaim?.uid === uid) {
       return this.inFlightClaim.promise;
     }
 
     const claimPromise = (async () => {
-      const nextSessionId = this.generateSessionId();
+      const isProDualSlot = isProMultiDevicePilotEmail(email || auth.currentUser?.email);
+      const slot: DeviceSlot | undefined = isProDualSlot ? detectCurrentDeviceSlot() : undefined;
+      const nextSessionId = this.generateSessionId(slot);
       this.saveLocalSessionId(uid, nextSessionId);
 
       const path = `users/${uid}`;
       const userRef = doc(db, 'users', uid);
 
+      const updatePayload =
+        isProDualSlot && slot === 'mobile'
+          ? {
+              activeMobileSessionId: nextSessionId,
+              mobileSessionUpdatedAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }
+          : isProDualSlot && slot === 'desktop'
+            ? {
+                activeDesktopSessionId: nextSessionId,
+                desktopSessionUpdatedAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              }
+            : {
+                activeSessionId: nextSessionId,
+                sessionUpdatedAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              };
+
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          await updateDoc(userRef, {
-            activeSessionId: nextSessionId,
-            sessionUpdatedAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          await updateDoc(userRef, updatePayload);
           this.ensureSessionWatcher?.(uid);
           return nextSessionId;
         } catch (error) {
@@ -437,9 +552,11 @@ class AuthService {
 
   private async forceSignOutSessionReplaced(
     uid: string,
-    lang: AppLanguage
+    lang: AppLanguage,
+    isProDualSlot = false,
+    slot?: DeviceSlot
   ): Promise<AuthBootstrapState> {
-    const notice = this.getSessionReplacedNotice(lang);
+    const notice = this.getSessionReplacedNotice(lang, isProDualSlot, slot);
     this.pendingSessionClaim = false;
     this.clearCachedSession(uid);
     this.clearLocalSessionId(uid);
@@ -455,7 +572,9 @@ class AuthService {
   public async handleRemoteSessionReplaced(lang: AppLanguage = 'pt'): Promise<void> {
     const uid = auth.currentUser?.uid;
     if (!uid) return;
-    await this.forceSignOutSessionReplaced(uid, lang);
+    const isProDualSlot = isProMultiDevicePilotEmail(auth.currentUser?.email);
+    const slot = isProDualSlot ? detectCurrentDeviceSlot() : undefined;
+    await this.forceSignOutSessionReplaced(uid, lang, isProDualSlot, slot);
   }
 
   private async delay(ms: number): Promise<void> {
@@ -642,6 +761,9 @@ class AuthService {
     daysRemaining: number,
     billing?: BillingStatusSnapshot
   ): AuthSession {
+    const isProPilot = isProMultiDevicePilotEmail(account.email);
+    const multiDeviceSyncEnabled = billing?.multiDeviceSyncEnabled ?? isProPilot;
+    const planTier: PlanTier = billing?.planTier ?? (multiDeviceSyncEnabled ? 'pro' : 'essential');
     return {
       accountId: account.id,
       name: account.name,
@@ -660,6 +782,9 @@ class AuthService {
       monthlyDisplay: billing?.monthlyDisplay,
       trialExtensionUsed: billing?.trialExtensionUsed,
       firstMonthDiscountApplied: billing?.firstMonthDiscountApplied,
+      planTier,
+      multiDeviceSyncEnabled,
+      deviceSlot: detectCurrentDeviceSlot(),
     };
   }
 
@@ -771,13 +896,15 @@ class AuthService {
     let lastError: unknown;
 
     for (let attempt = 0; attempt < 3; attempt++) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 10_000) : null;
       try {
         const res = await fetch(url, {
           method: 'GET',
           headers: {
             Authorization: `Bearer ${token}`,
           },
-          signal: AbortSignal.timeout(10_000),
+          ...(controller ? { signal: controller.signal } : {}),
         });
 
         if (res.status === 401 && attempt === 0 && auth.currentUser) {
@@ -812,6 +939,10 @@ class AuthService {
           throw err;
         }
         await this.delay(500 * (attempt + 1));
+      } finally {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId);
+        }
       }
     }
 
@@ -1189,6 +1320,29 @@ class AuthService {
     lang: AppLanguage,
     forceBillingRefresh = false
   ): Promise<AuthBootstrapState> {
+    if (!forceBillingRefresh && this.inFlightResolve?.uid === user.uid) {
+      return this.inFlightResolve.promise;
+    }
+
+    const resolvePromise = this.resolveSignedInUserInternal(user, lang, forceBillingRefresh).finally(
+      () => {
+        if (this.inFlightResolve?.uid === user.uid && this.inFlightResolve.promise === resolvePromise) {
+          this.inFlightResolve = null;
+        }
+      }
+    );
+
+    if (!forceBillingRefresh) {
+      this.inFlightResolve = { uid: user.uid, promise: resolvePromise };
+    }
+    return resolvePromise;
+  }
+
+  private async resolveSignedInUserInternal(
+    user: User,
+    lang: AppLanguage,
+    forceBillingRefresh = false
+  ): Promise<AuthBootstrapState> {
     const verified = await this.ensureFreshVerifiedToken(user);
     if (!verified) {
       this.pendingSessionClaim = false;
@@ -1197,6 +1351,10 @@ class AuthService {
         status: 'pending_verification',
         email: user.email || '',
       };
+    }
+
+    if (this.inFlightClaim?.uid === user.uid) {
+      await this.inFlightClaim.promise;
     }
 
     const path = `users/${user.uid}`;
@@ -1228,21 +1386,34 @@ class AuthService {
       account = this.mapDocToAccount(user.uid, profileData);
       this.clearPendingProfile(user.uid);
 
+      const isProDualSlot = isProMultiDevicePilotEmail(profileData.email || user.email);
+      const currentSlot = detectCurrentDeviceSlot();
+      const rawRemoteSlotSession = isProDualSlot
+        ? currentSlot === 'mobile'
+          ? profileData.activeMobileSessionId
+          : profileData.activeDesktopSessionId
+        : profileData.activeSessionId;
+
       const remoteSessionId =
-        typeof profileData.activeSessionId === 'string' &&
-        profileData.activeSessionId.length >= 16
-          ? profileData.activeSessionId
+        typeof rawRemoteSlotSession === 'string' && rawRemoteSlotSession.length >= 16
+          ? rawRemoteSlotSession
           : null;
 
       if (this.inFlightClaim?.uid === user.uid) {
         await this.inFlightClaim.promise;
       } else if (this.pendingSessionClaim || !remoteSessionId) {
         this.pendingSessionClaim = false;
-        await this.claimActiveSessionForUser(user.uid);
+        await this.claimActiveSessionForUser(user.uid, profileData.email || user.email);
       } else {
         const localSessionId = this.getLocalSessionId(user.uid);
-        if (!localSessionId || localSessionId !== remoteSessionId) {
-          return this.forceSignOutSessionReplaced(user.uid, lang);
+        const expectedPrefix = isProDualSlot
+          ? currentSlot === 'mobile'
+            ? 'mob_'
+            : 'dsk_'
+          : '';
+        const hasValidPrefix = !expectedPrefix || (localSessionId?.startsWith(expectedPrefix) ?? false);
+        if (!localSessionId || !hasValidPrefix || localSessionId !== remoteSessionId) {
+          return this.forceSignOutSessionReplaced(user.uid, lang, isProDualSlot, currentSlot);
         }
       }
     } else {
@@ -1260,10 +1431,42 @@ class AuthService {
       }
     }
 
+    const proGrant = getProGrantInfo(account.email || user.email);
+    const isProPilotAccount = proGrant.active;
+    const proFallbackStatus: SubscriptionStatus =
+      proGrant.kind === 'timed_trial' ? 'trial' : 'active';
+    const proFallbackDays = proGrant.daysRemaining ?? 30;
+    const proFallbackEndIso =
+      proGrant.kind === 'timed_trial' && typeof proGrant.expiresAtMs === 'number'
+        ? new Date(proGrant.expiresAtMs).toISOString()
+        : undefined;
+
     let billing: BillingStatusSnapshot | undefined;
     try {
       billing = await this.fetchBillingStatus(lang, forceBillingRefresh);
     } catch (err) {
+      if (isProPilotAccount) {
+        this.requestDurableStorage();
+        const session = this.toSession(account, proFallbackStatus, proFallbackDays, {
+          stripeConfigured: true,
+          hasAccess: true,
+          subscriptionStatus: proFallbackStatus,
+          daysRemaining: proFallbackDays,
+          eligibleForTrial: false,
+          cancelAtPeriodEnd: false,
+          currentPeriodEnd: proFallbackEndIso,
+          trialEnd: proFallbackEndIso,
+          billingPhase: proGrant.kind === 'timed_trial' ? 'trial' : 'recurring_monthly',
+          planTier: 'pro',
+          multiDeviceSyncEnabled: true,
+        });
+        this.saveCachedSession(user.uid, session);
+        return {
+          status: 'authenticated',
+          session,
+        };
+      }
+
       if (this.isTransientError(err)) {
         const cachedSession = this.readCachedSession(user.uid);
         if (cachedSession) {
@@ -1299,6 +1502,26 @@ class AuthService {
 
     if (billing.stripeConfigured) {
       if (!billing.hasAccess) {
+        if (isProPilotAccount) {
+          this.requestDurableStorage();
+          const session = this.toSession(account, proFallbackStatus, proFallbackDays, {
+            ...billing,
+            hasAccess: true,
+            subscriptionStatus: proFallbackStatus,
+            daysRemaining: proFallbackDays,
+            currentPeriodEnd: proFallbackEndIso ?? billing.currentPeriodEnd,
+            trialEnd: proFallbackEndIso ?? billing.trialEnd,
+            billingPhase: proGrant.kind === 'timed_trial' ? 'trial' : 'recurring_monthly',
+            planTier: 'pro',
+            multiDeviceSyncEnabled: true,
+          });
+          this.saveCachedSession(user.uid, session);
+          return {
+            status: 'authenticated',
+            session,
+          };
+        }
+
         this.clearCachedSession(user.uid);
         const preview: ExpiredAccountPreview = {
           id: account.id,
@@ -1336,6 +1559,25 @@ class AuthService {
         billing.daysRemaining,
         billing
       );
+      this.saveCachedSession(user.uid, session);
+      return {
+        status: 'authenticated',
+        session,
+      };
+    }
+
+    if (isProPilotAccount) {
+      this.requestDurableStorage();
+      const session = this.toSession(account, proFallbackStatus, proFallbackDays, {
+        ...billing,
+        hasAccess: true,
+        subscriptionStatus: proFallbackStatus,
+        daysRemaining: proFallbackDays,
+        currentPeriodEnd: proFallbackEndIso ?? billing.currentPeriodEnd,
+        trialEnd: proFallbackEndIso ?? billing.trialEnd,
+        planTier: 'pro',
+        multiDeviceSyncEnabled: true,
+      });
       this.saveCachedSession(user.uid, session);
       return {
         status: 'authenticated',
@@ -1431,11 +1673,15 @@ class AuthService {
       watchedUid = null;
     };
 
-    const triggerSessionReplacedSignOut = (uid: string) => {
+    const triggerSessionReplacedSignOut = (
+      uid: string,
+      isProDualSlot = false,
+      slot?: DeviceSlot
+    ) => {
       if (disposed || isForcingSignOut) return;
       isForcingSignOut = true;
       cleanupSessionWatcher();
-      void this.forceSignOutSessionReplaced(uid, lang)
+      void this.forceSignOutSessionReplaced(uid, lang, isProDualSlot, slot)
         .then((signedOutState) => {
           if (!disposed) {
             onStateChange(signedOutState);
@@ -1453,14 +1699,22 @@ class AuthService {
       if (disposed || isForcingSignOut || !data) return;
       if (this.pendingSessionClaim || this.inFlightClaim?.uid === uid) return;
 
+      const isProDualSlot = isProMultiDevicePilotEmail(data.email || auth.currentUser?.email);
+      const currentSlot = detectCurrentDeviceSlot();
+      const rawRemoteSlotSession = isProDualSlot
+        ? currentSlot === 'mobile'
+          ? data.activeMobileSessionId
+          : data.activeDesktopSessionId
+        : data.activeSessionId;
+
       const remoteSessionId =
-        typeof data.activeSessionId === 'string' && data.activeSessionId.length >= 16
-          ? data.activeSessionId
+        typeof rawRemoteSlotSession === 'string' && rawRemoteSlotSession.length >= 16
+          ? rawRemoteSlotSession
           : null;
       const localSessionId = this.getLocalSessionId(uid);
 
       if (remoteSessionId && (!localSessionId || remoteSessionId !== localSessionId)) {
-        triggerSessionReplacedSignOut(uid);
+        triggerSessionReplacedSignOut(uid, isProDualSlot, currentSlot);
       }
     };
 

@@ -3,7 +3,7 @@ import { UltrasoundExam } from '../types/ultrasound';
 import { StandardizedRadiologyReport } from '../types/report';
 import { ChatMessage } from '../types/chat';
 
-interface StorageData {
+export interface StorageData {
   patients: Patient[];
   exams: UltrasoundExam[];
   reports: Record<string, StandardizedRadiologyReport>; // examId -> Report
@@ -78,15 +78,21 @@ class StorageService {
       }
     };
 
-    // Proactively prune heavy base64 images from older non-active exams if >2 images exist
-    let imageCount = 0;
+    // Proactively prune heavy base64 images from older non-active exams if >2 exams with images exist
+    let imageExamCount = 0;
+    const stripExamImages = (exam: UltrasoundExam): UltrasoundExam => {
+      const { capturedImageUrl: _droppedSingle, capturedImageUrls: _droppedList, ...rest } = exam;
+      return rest;
+    };
+    const hasExamImages = (exam: UltrasoundExam): boolean =>
+      Boolean(exam.capturedImageUrl || (exam.capturedImageUrls && exam.capturedImageUrls.length > 0));
+
     const trimmedExams = data.exams.map((exam) => {
-      if (!exam.capturedImageUrl) return exam;
+      if (!hasExamImages(exam)) return exam;
       if (exam.id === data.activeExamId) return exam;
-      imageCount += 1;
-      if (imageCount > 2) {
-        const { capturedImageUrl: _dropped, ...rest } = exam;
-        return rest;
+      imageExamCount += 1;
+      if (imageExamCount > 2) {
+        return stripExamImages(exam);
       }
       return exam;
     });
@@ -94,24 +100,22 @@ class StorageService {
     const candidate: StorageData = { ...data, exams: trimmedExams };
     if (tryPersist(candidate)) return;
 
-    // Fallback 1: drop capturedImageUrl from all non-active exams
+    // Fallback 1: drop images from all non-active exams
     const activeOnlyImages: StorageData = {
       ...data,
       exams: data.exams.map((exam) => {
-        if (exam.id === data.activeExamId || !exam.capturedImageUrl) return exam;
-        const { capturedImageUrl: _dropped, ...rest } = exam;
-        return rest;
+        if (exam.id === data.activeExamId || !hasExamImages(exam)) return exam;
+        return stripExamImages(exam);
       }),
     };
     if (tryPersist(activeOnlyImages)) return;
 
-    // Fallback 2: drop all capturedImageUrl payloads so patient/exam/report text still saves safely
+    // Fallback 2: drop all image payloads so patient/exam/report text still saves safely
     const noImages: StorageData = {
       ...data,
       exams: data.exams.map((exam) => {
-        if (!exam.capturedImageUrl) return exam;
-        const { capturedImageUrl: _dropped, ...rest } = exam;
-        return rest;
+        if (!hasExamImages(exam)) return exam;
+        return stripExamImages(exam);
       }),
     };
     if (!tryPersist(noImages)) {
@@ -199,6 +203,61 @@ class StorageService {
       delete data.chatHistories[examId];
       this.saveData(data);
     }
+  }
+
+  public replaceData(next: StorageData): void {
+    const normalized: StorageData = {
+      patients: Array.isArray(next.patients) && next.patients.length > 0 ? next.patients : createInitialState().patients,
+      exams: Array.isArray(next.exams) && next.exams.length > 0 ? next.exams : createInitialState().exams,
+      reports: next.reports && typeof next.reports === 'object' ? next.reports : {},
+      chatHistories:
+        next.chatHistories && typeof next.chatHistories === 'object' ? next.chatHistories : {},
+      activePatientId: next.activePatientId || null,
+      activeExamId: next.activeExamId || null,
+    };
+
+    // Ensure active pointers stay valid against the incoming lists
+    if (
+      !normalized.activeExamId ||
+      !normalized.exams.some((e) => e.id === normalized.activeExamId)
+    ) {
+      normalized.activeExamId = normalized.exams[0]?.id || null;
+    }
+    const activeExam = normalized.exams.find((e) => e.id === normalized.activeExamId);
+    if (
+      !normalized.activePatientId ||
+      !normalized.patients.some((p) => p.id === normalized.activePatientId)
+    ) {
+      normalized.activePatientId = activeExam?.patientId || normalized.patients[0]?.id || null;
+    }
+
+    this.saveData(normalized);
+  }
+
+  public hasMeaningfulActiveExam(data?: StorageData): boolean {
+    const snapshot = data || this.getData();
+    const activeExam = snapshot.activeExamId
+      ? snapshot.exams.find((e) => e.id === snapshot.activeExamId)
+      : snapshot.exams[0];
+    if (!activeExam) return false;
+    const activePatient = snapshot.patients.find((p) => p.id === activeExam.patientId);
+    const hasReport = Boolean(snapshot.reports?.[activeExam.id]);
+    const hasChat = Boolean(snapshot.chatHistories?.[activeExam.id]?.length);
+    return Boolean(
+      hasReport ||
+        hasChat ||
+        activeExam.status === 'REPORTED' ||
+        activeExam.specialty ||
+        activeExam.transducer ||
+        activeExam.capturedImageUrl ||
+        (activeExam.capturedImageUrls && activeExam.capturedImageUrls.length > 0) ||
+        activeExam.manualFindingText?.trim() ||
+        (activeExam.viewerMeasurements && activeExam.viewerMeasurements.length > 0) ||
+        activePatient?.name?.trim() ||
+        (activePatient?.cpf || '').trim() ||
+        (activePatient?.birthDate || '').trim() ||
+        (activePatient?.age || 0) > 0
+    );
   }
 
   public resetToDefaults(): void {

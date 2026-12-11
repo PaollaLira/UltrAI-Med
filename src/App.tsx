@@ -1,9 +1,17 @@
 import { useState, useEffect, useRef } from 'react';
-import { storageService } from './services/storageService';
+import { StorageData, storageService } from './services/storageService';
+import { workspaceSyncService } from './services/workspaceSyncService';
 import { aiRadiologyEngine } from './services/aiRadiologyEngine';
 import { cameraService } from './services/cameraService';
 import { Patient } from './types/patient';
-import { UltrasoundExam, UltrasoundSpecialty, TransducerType, ExamMeasurement } from './types/ultrasound';
+import {
+  UltrasoundExam,
+  UltrasoundSpecialty,
+  TransducerType,
+  ExamMeasurement,
+  MAX_EXAM_IMAGES,
+  getExamImages,
+} from './types/ultrasound';
 import { StandardizedRadiologyReport } from './types/report';
 import { ChatMessage } from './types/chat';
 
@@ -146,8 +154,12 @@ export default function App() {
   const [patientBirthDate, setPatientBirthDate] = useState<string>('');
   const [patientAge, setPatientAge] = useState<string>('');
   const [patientGender, setPatientGender] = useState<'M' | 'F' | 'Outro'>('F');
-  const [capturedImage, setCapturedImage] = useState<string | null>(null);
-  const [originalCapturedImage, setOriginalCapturedImage] = useState<string | null>(null);
+  const [capturedImages, setCapturedImages] = useState<string[]>([]);
+  const [originalCapturedImages, setOriginalCapturedImages] = useState<string[]>([]);
+  const [activeImageIndex, setActiveImageIndex] = useState<number>(0);
+  const capturedImage = capturedImages[activeImageIndex] || capturedImages[0] || null;
+  const originalCapturedImage =
+    originalCapturedImages[activeImageIndex] || capturedImage;
   const [viewerMeasurements, setViewerMeasurements] = useState<ExamMeasurement[]>([]);
   const [activeCaliperValue, setActiveCaliperValue] = useState<string | null>(null);
   const [specialty, setSpecialty] = useState<UltrasoundSpecialty | ''>('');
@@ -163,6 +175,27 @@ export default function App() {
   const extractRequestIdRef = useRef<number>(0);
   const formTopRef = useRef<HTMLDivElement>(null);
   const reportSectionRef = useRef<HTMLDivElement>(null);
+  const sessionRef = useRef<AuthSession | null>(null);
+  const activeExamIdRef = useRef<string | null>(null);
+  const isApplyingRemoteSyncRef = useRef<boolean>(false);
+
+  sessionRef.current = session;
+  activeExamIdRef.current = activeExamId;
+
+  const pushWorkspaceToCloud = (debounceMs = 750, allowBeforeInitialSnapshot = true) => {
+    const activeSession = sessionRef.current;
+    if (!activeSession?.multiDeviceSyncEnabled || isApplyingRemoteSyncRef.current) {
+      return;
+    }
+    workspaceSyncService.schedulePush({
+      uid: activeSession.accountId,
+      deviceSlot: activeSession.deviceSlot || 'desktop',
+      sessionId: authService.getCurrentActiveSessionId(),
+      data: storageService.getData(),
+      debounceMs,
+      allowBeforeInitialSnapshot,
+    });
+  };
 
   // Registra evento de instalação confirmada do PWA (enviado ao Firestore em install_events)
   useEffect(() => {
@@ -181,9 +214,155 @@ export default function App() {
     void flushPendingInstallEvents();
   }, [session]);
 
+  // Sincronização em tempo real (24h) entre 1 Celular + 1 Computador para contas UltrAI Med Pro
+  useEffect(() => {
+    if (!session?.multiDeviceSyncEnabled) {
+      workspaceSyncService.cancelPendingPush();
+      return;
+    }
+
+    const localSessionId = authService.getCurrentActiveSessionId();
+    if (!localSessionId) return;
+
+    const applyRemoteSnapshot = (remoteData: StorageData, isInitial: boolean) => {
+      if (isInitial) {
+        // Ao abrir o app ou entrar novamente, mantém sempre o laudo ativo zerado na tela,
+        // mesclando apenas o histórico remoto (últimas 24h) em segundo plano para o resumo de plantão.
+        const localData = storageService.getData();
+        const activeLocalExam = localData.activeExamId
+          ? localData.exams.find((e) => e.id === localData.activeExamId)
+          : localData.exams[0];
+        const activeLocalPatient = activeLocalExam
+          ? localData.patients.find((p) => p.id === activeLocalExam.patientId)
+          : localData.patients[0];
+
+        if (activeLocalExam && activeLocalPatient) {
+          isApplyingRemoteSyncRef.current = true;
+          try {
+            const mergedPatients: Patient[] = [
+              activeLocalPatient,
+              ...remoteData.patients.filter((p) => p.id !== activeLocalPatient.id),
+              ...localData.patients.filter(
+                (p) =>
+                  p.id !== activeLocalPatient.id &&
+                  !remoteData.patients.some((rp) => rp.id === p.id)
+              ),
+            ].slice(0, 30);
+
+            const mergedExams: UltrasoundExam[] = [
+              activeLocalExam,
+              ...remoteData.exams.filter((e) => e.id !== activeLocalExam.id),
+              ...localData.exams.filter(
+                (e) =>
+                  e.id !== activeLocalExam.id &&
+                  !remoteData.exams.some((re) => re.id === e.id)
+              ),
+            ].slice(0, 30);
+
+            storageService.replaceData({
+              patients: mergedPatients,
+              exams: mergedExams,
+              reports: { ...(remoteData.reports || {}), ...(localData.reports || {}) },
+              chatHistories: {
+                ...(remoteData.chatHistories || {}),
+                ...(localData.chatHistories || {}),
+              },
+              activePatientId: activeLocalPatient.id,
+              activeExamId: activeLocalExam.id,
+            });
+            const applied = storageService.getData();
+            setPatients(applied.patients);
+            setExams(applied.exams);
+          } finally {
+            isApplyingRemoteSyncRef.current = false;
+          }
+        }
+        return;
+      }
+
+      isApplyingRemoteSyncRef.current = true;
+      try {
+        const previousExamId = activeExamIdRef.current;
+        storageService.replaceData(remoteData);
+        const applied = storageService.getData();
+        setPatients(applied.patients);
+        setExams(applied.exams);
+
+        const nextExamId = applied.activeExamId || applied.exams[0]?.id;
+        if (!nextExamId) return;
+        const rawExam = applied.exams.find((e) => e.id === nextExamId);
+        if (!rawExam) return;
+
+        const resolvedPatientId = applied.activePatientId || rawExam.patientId;
+        const rawPatient = applied.patients.find((p) => p.id === resolvedPatientId);
+        const switchedExam = previousExamId !== nextExamId;
+
+        setActiveExamId(nextExamId);
+        setActivePatientId(resolvedPatientId);
+        setPatientName(rawPatient?.name || '');
+        setPatientCpf(rawPatient?.cpf || '');
+        const storedBirthDate = rawPatient?.birthDate || '';
+        const displayBirthDate = /^\d{4}-\d{2}-\d{2}$/.test(storedBirthDate)
+          ? `${storedBirthDate.slice(8, 10)}/${storedBirthDate.slice(5, 7)}/${storedBirthDate.slice(0, 4)}`
+          : storedBirthDate;
+        setPatientBirthDate(displayBirthDate);
+        setPatientAge(
+          rawPatient?.age && rawPatient.age > 0
+            ? String(rawPatient.age)
+            : displayBirthDate.length === 10
+              ? '0'
+              : ''
+        );
+        setPatientGender(rawPatient?.gender || 'F');
+
+        const syncedImgs = getExamImages(rawExam).slice(0, MAX_EXAM_IMAGES);
+        setSpecialty(rawExam.specialty);
+        setTransducer(rawExam.transducer);
+        setFindingText(rawExam.manualFindingText || '');
+        setCapturedImages(syncedImgs);
+        setOriginalCapturedImages(syncedImgs);
+        setActiveImageIndex((prev) =>
+          syncedImgs.length === 0 ? 0 : Math.min(prev, syncedImgs.length - 1)
+        );
+        setViewerMeasurements(rawExam.viewerMeasurements || []);
+        setInputMode(syncedImgs.length > 0 ? 'CAMERA_IMAGE' : 'TEXT_FINDING');
+        setActiveReport(applied.reports?.[nextExamId] || null);
+        setChatMessages(applied.chatHistories?.[nextExamId] || []);
+
+        if (switchedExam) {
+          setActiveCaliperValue(null);
+          extractRequestIdRef.current += 1;
+          setIsExtractingImageFields(false);
+          setExtractedFieldsNotice(null);
+          setJustGeneratedReport(false);
+          setAnalysisError(null);
+        }
+      } finally {
+        isApplyingRemoteSyncRef.current = false;
+      }
+    };
+
+    const unsubscribeSync = workspaceSyncService.subscribeWorkspaceSync({
+      uid: session.accountId,
+      localSessionId,
+      onRemoteWorkspace: (remoteData, _meta, isInitial) => {
+        applyRemoteSnapshot(remoteData, isInitial);
+      },
+      onInitialEmpty: () => {
+        if (storageService.hasMeaningfulActiveExam()) {
+          pushWorkspaceToCloud(250, true);
+        }
+      },
+    });
+
+    return () => {
+      unsubscribeSync();
+    };
+  }, [session?.accountId, session?.multiDeviceSyncEnabled]);
+
   // Carregamento inicial do Storage local e assinatura em tempo real do Firebase Auth
   useEffect(() => {
-    refreshData();
+    restoreActiveExamFromStorage();
     document.documentElement.classList.add('dark');
 
     if (typeof window !== 'undefined') {
@@ -212,7 +391,7 @@ export default function App() {
       authState: Awaited<ReturnType<typeof authService.refreshCurrentUserState>>
     ) => {
       if (authState.status === 'authenticated') {
-        const shouldRefreshData = !hadActiveSession;
+        const shouldRestore = !hadActiveSession;
         hadActiveSession = true;
         setSession(authState.session);
         setExpiredStartupAccount(null);
@@ -220,8 +399,8 @@ export default function App() {
         setNeedsProfileCompletion(null);
         setPaymentNotice(null);
         setLoginNotice(null);
-        if (shouldRefreshData) {
-          refreshData();
+        if (shouldRestore) {
+          restoreActiveExamFromStorage();
         }
       } else if (authState.status === 'pending_verification') {
         hadActiveSession = false;
@@ -250,6 +429,7 @@ export default function App() {
         setExpiredStartupAccount(null);
         setPendingVerifyEmail(null);
         setNeedsProfileCompletion(null);
+        ensureBlankActiveExam();
         if (authState.notice) {
           setLoginNotice(authState.notice);
           setShowPaywallUpgrade(false);
@@ -294,7 +474,28 @@ export default function App() {
     };
   }, []);
 
-  const refreshData = () => {
+  const restoreActiveExamFromStorage = () => {
+    const data = storageService.getData();
+    const currentEx =
+      (data.activeExamId ? data.exams.find((e) => e.id === data.activeExamId) : undefined) ||
+      data.exams[0];
+    const currentPat = currentEx
+      ? data.patients.find((p) => p.id === currentEx.patientId) || data.patients[0]
+      : data.patients[0];
+
+    if (currentEx && currentPat) {
+      setPatients(data.patients);
+      setExams(data.exams);
+      setActivePatientId(currentPat.id);
+      setActiveExamId(currentEx.id);
+      loadExamState(currentEx.id, currentPat.id);
+      return;
+    }
+
+    ensureBlankActiveExam();
+  };
+
+  const ensureBlankActiveExam = () => {
     const data = storageService.getData();
     const currentEx = data.activeExamId
       ? data.exams.find((e) => e.id === data.activeExamId)
@@ -311,6 +512,7 @@ export default function App() {
       !currentEx!.specialty &&
       !currentEx!.transducer &&
       !currentEx!.capturedImageUrl &&
+      !(currentEx!.capturedImageUrls && currentEx!.capturedImageUrls.length > 0) &&
       !currentEx!.manualFindingText?.trim() &&
       !(currentEx!.viewerMeasurements && currentEx!.viewerMeasurements.length > 0) &&
       !currentPat!.name.trim() &&
@@ -383,14 +585,16 @@ export default function App() {
     );
     setPatientGender(rawPatient?.gender || 'F');
 
+    const examImgs = getExamImages(rawExam).slice(0, MAX_EXAM_IMAGES);
     setSpecialty(rawExam.specialty);
     setTransducer(rawExam.transducer);
     setFindingText(rawExam.manualFindingText || '');
-    setCapturedImage(rawExam.capturedImageUrl || null);
-    setOriginalCapturedImage(rawExam.capturedImageUrl || null);
+    setCapturedImages(examImgs);
+    setOriginalCapturedImages(examImgs);
+    setActiveImageIndex(0);
     setViewerMeasurements(rawExam.viewerMeasurements || []);
     setActiveCaliperValue(null);
-    setInputMode(rawExam.capturedImageUrl ? 'CAMERA_IMAGE' : 'TEXT_FINDING');
+    setInputMode(examImgs.length > 0 ? 'CAMERA_IMAGE' : 'TEXT_FINDING');
     extractRequestIdRef.current += 1;
     setIsExtractingImageFields(false);
     setExtractedFieldsNotice(null);
@@ -566,17 +770,37 @@ export default function App() {
           }
         }
 
-        if (fields.imageFindings && !(latestExam.manualFindingText || '').trim()) {
-          nextExam.manualFindingText = fields.imageFindings;
-          setFindingText(fields.imageFindings);
-          examChanged = true;
-          filledCategories.push(
-            lang === 'en'
-              ? 'Image findings'
-              : lang === 'es'
-                ? 'Hallazgos de la imagen'
-                : 'Achados da imagem'
-          );
+        if (fields.imageFindings) {
+          const existingText = (latestExam.manualFindingText || '').trim();
+          const newFinding = fields.imageFindings.trim();
+          if (newFinding && !existingText) {
+            nextExam.manualFindingText = newFinding;
+            setFindingText(newFinding);
+            examChanged = true;
+            filledCategories.push(
+              lang === 'en'
+                ? 'Image findings'
+                : lang === 'es'
+                  ? 'Hallazgos de la imagen'
+                  : 'Achados da imagem'
+            );
+          } else if (
+            newFinding &&
+            existingText &&
+            !existingText.toLowerCase().includes(newFinding.toLowerCase())
+          ) {
+            const combinedText = `${existingText}\n${newFinding}`;
+            nextExam.manualFindingText = combinedText;
+            setFindingText(combinedText);
+            examChanged = true;
+            filledCategories.push(
+              lang === 'en'
+                ? 'Additional image findings'
+                : lang === 'es'
+                  ? 'Hallazgos adicionales'
+                  : 'Achados adicionais da foto'
+            );
+          }
         }
 
         if (patientChanged) {
@@ -586,6 +810,9 @@ export default function App() {
         if (examChanged) {
           storageService.saveExam(nextExam);
           setExams(storageService.getExams());
+        }
+        if (patientChanged || examChanged) {
+          pushWorkspaceToCloud(200);
         }
 
         if (filledCategories.length > 0) {
@@ -629,30 +856,83 @@ export default function App() {
     })();
   };
 
-  const applyImageToActiveExam = (imageDataUrl: string) => {
-    setCapturedImage(imageDataUrl);
-    setOriginalCapturedImage(imageDataUrl);
+  const persistExamImages = (nextImages: string[], targetExamId: string | null) => {
+    if (!targetExamId) return;
+    const exam = storageService.getExamById(targetExamId);
+    if (!exam) return;
+    const cleaned = nextImages.filter((u) => typeof u === 'string' && u.length > 0).slice(0, MAX_EXAM_IMAGES);
+    const updatedExam: UltrasoundExam = {
+      ...exam,
+      capturedImageUrl: cleaned[0],
+      capturedImageUrls: cleaned.length > 0 ? cleaned : undefined,
+    };
+    storageService.saveExam(updatedExam);
+    setExams(storageService.getExams());
+    pushWorkspaceToCloud(200);
+  };
+
+  const applyImagesToActiveExam = (incomingUrls: string[]) => {
+    const validIncoming = incomingUrls.filter((u) => typeof u === 'string' && u.length > 0);
+    if (validIncoming.length === 0) return;
+
+    const targetExamId = activeExamId || exams[0]?.id || null;
+    const availableSlots = Math.max(0, MAX_EXAM_IMAGES - capturedImages.length);
+    if (availableSlots <= 0) {
+      setExtractedFieldsTone('warning');
+      setExtractedFieldsNotice(
+        lang === 'en'
+          ? `Maximum of ${MAX_EXAM_IMAGES} photos per report reached. Remove a photo to add another.`
+          : lang === 'es'
+            ? `Se alcanzó el máximo de ${MAX_EXAM_IMAGES} fotos por informe. Elimine una para añadir otra.`
+            : `Limite de ${MAX_EXAM_IMAGES} fotos por laudo atingido. Remova uma foto para adicionar outra.`
+      );
+      return;
+    }
+
+    const toAppend = validIncoming.slice(0, availableSlots);
+    const nextImages = [...capturedImages, ...toAppend];
+    const nextOriginals = [...originalCapturedImages, ...toAppend];
+    const firstNewIndex = capturedImages.length;
+
+    setCapturedImages(nextImages);
+    setOriginalCapturedImages(nextOriginals);
+    setActiveImageIndex(firstNewIndex);
     setActiveCaliperValue(null);
     setInputMode('CAMERA_IMAGE');
     setAnalysisError(null);
 
-    const targetExamId = activeExamId || exams[0]?.id || null;
-    if (targetExamId) {
-      const exam = storageService.getExamById(targetExamId);
-      if (exam) {
-        exam.capturedImageUrl = imageDataUrl;
-        storageService.saveExam(exam);
-        setExams(storageService.getExams());
-      }
-    }
+    persistExamImages(nextImages, targetExamId);
     setActiveTab('diagnostic');
 
     if (!targetExamId) return;
-    runImageFieldExtraction(imageDataUrl, targetExamId);
+    runImageFieldExtraction(toAppend[0], targetExamId);
+  };
+
+  const applyImageToActiveExam = (imageDataUrl: string) => {
+    applyImagesToActiveExam([imageDataUrl]);
+  };
+
+  const handleRemoveCapturedImage = (indexToRemove: number) => {
+    if (indexToRemove < 0 || indexToRemove >= capturedImages.length) return;
+    const nextImages = capturedImages.filter((_, idx) => idx !== indexToRemove);
+    const nextOriginals = originalCapturedImages.filter((_, idx) => idx !== indexToRemove);
+
+    setCapturedImages(nextImages);
+    setOriginalCapturedImages(nextOriginals);
+    setActiveImageIndex((prev) => {
+      if (nextImages.length === 0) return 0;
+      if (prev > indexToRemove) return prev - 1;
+      return Math.min(prev, nextImages.length - 1);
+    });
+    setActiveCaliperValue(null);
+
+    const targetExamId = activeExamId || exams[0]?.id || null;
+    persistExamImages(nextImages, targetExamId);
   };
 
   const handleRotateCapturedImage = async () => {
     if (!capturedImage || isRotatingImage) return;
+    const currentIndex = Math.min(activeImageIndex, Math.max(0, capturedImages.length - 1));
     setIsRotatingImage(true);
     try {
       const shouldRotateOriginalSeparately =
@@ -663,35 +943,32 @@ export default function App() {
           ? cameraService.rotateImageDataUrl(originalCapturedImage, 90)
           : Promise.resolve(null),
       ]);
-      setCapturedImage(rotated);
-      setOriginalCapturedImage(rotatedOriginal || rotated);
+      const nextImages = capturedImages.map((img, idx) =>
+        idx === currentIndex ? rotated : img
+      );
+      const nextOriginals = originalCapturedImages.map((img, idx) =>
+        idx === currentIndex ? rotatedOriginal || rotated : img
+      );
+      setCapturedImages(nextImages);
+      setOriginalCapturedImages(nextOriginals);
       setActiveCaliperValue(null);
       const targetExamId = activeExamId || exams[0]?.id || null;
-      if (targetExamId) {
-        const exam = storageService.getExamById(targetExamId);
-        if (exam) {
-          exam.capturedImageUrl = rotated;
-          storageService.saveExam(exam);
-          setExams(storageService.getExams());
-        }
-      }
+      persistExamImages(nextImages, targetExamId);
     } finally {
       setIsRotatingImage(false);
     }
   };
 
   const handleCropCapturedImage = (croppedDataUrl: string) => {
-    setCapturedImage(croppedDataUrl);
+    if (capturedImages.length === 0) return;
+    const currentIndex = Math.min(activeImageIndex, capturedImages.length - 1);
+    const nextImages = capturedImages.map((img, idx) =>
+      idx === currentIndex ? croppedDataUrl : img
+    );
+    setCapturedImages(nextImages);
     setActiveCaliperValue(null);
     const targetExamId = activeExamId || exams[0]?.id || null;
-    if (targetExamId) {
-      const exam = storageService.getExamById(targetExamId);
-      if (exam) {
-        exam.capturedImageUrl = croppedDataUrl;
-        storageService.saveExam(exam);
-        setExams(storageService.getExams());
-      }
-    }
+    persistExamImages(nextImages, targetExamId);
   };
 
   const handleViewerMeasurementsChange = (nextMeasurements: ExamMeasurement[]) => {
@@ -705,6 +982,7 @@ export default function App() {
     };
     storageService.saveExam(updatedExam);
     setExams(storageService.getExams());
+    pushWorkspaceToCloud(250);
   };
 
   const combinedViewerMeasurements: ExamMeasurement[] = [
@@ -774,14 +1052,17 @@ export default function App() {
         specialty,
         transducer,
         manualFindingText: findingText,
-        capturedImageUrl: capturedImage || undefined,
+        capturedImageUrl: capturedImages[0] || undefined,
+        capturedImageUrls: capturedImages.length > 0 ? capturedImages : undefined,
         viewerMeasurements: combinedViewerMeasurements,
       };
       storageService.saveExam(updatedExam);
 
+      const hasAttachedPhotos = capturedImages.length > 0;
       const report = await aiRadiologyEngine.analyzeExam(updatedExam, patientForAnalysis, {
-        inputMode,
-        imageDataUrl: inputMode === 'CAMERA_IMAGE' ? capturedImage || undefined : undefined,
+        inputMode: hasAttachedPhotos ? 'CAMERA_IMAGE' : inputMode,
+        imageDataUrl: hasAttachedPhotos ? capturedImages[0] : undefined,
+        imageDataUrls: hasAttachedPhotos ? capturedImages : undefined,
         customFindingText: findingText,
         language: lang,
       });
@@ -796,6 +1077,7 @@ export default function App() {
       setActiveReport(report);
       setJustGeneratedReport(true);
       setExams(storageService.getExams());
+      pushWorkspaceToCloud(150);
       setTimeout(() => {
         reportSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 120);
@@ -847,8 +1129,9 @@ export default function App() {
     setPatientGender('F');
     setSpecialty('');
     setTransducer('');
-    setCapturedImage(null);
-    setOriginalCapturedImage(null);
+    setCapturedImages([]);
+    setOriginalCapturedImages([]);
+    setActiveImageIndex(0);
     setViewerMeasurements([]);
     setActiveCaliperValue(null);
     setFindingText('');
@@ -862,6 +1145,7 @@ export default function App() {
     setAnalysisError(null);
     setIsChatOpen(false);
     setActiveTab('diagnostic');
+    pushWorkspaceToCloud(200);
     setTimeout(() => {
       formTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
@@ -871,6 +1155,7 @@ export default function App() {
     setChatMessages(nextMessages);
     if (activeExamId) {
       storageService.saveChatHistory(activeExamId, nextMessages);
+      pushWorkspaceToCloud(200);
     }
   };
 
@@ -878,6 +1163,7 @@ export default function App() {
     setChatMessages([]);
     if (activeExamId) {
       storageService.clearChatHistory(activeExamId);
+      pushWorkspaceToCloud(200);
     }
   };
 
@@ -894,6 +1180,7 @@ export default function App() {
     setPatients((prev) =>
       prev.map((p) => (p.id === updatedPatient.id ? updatedPatient : p))
     );
+    pushWorkspaceToCloud(750);
   };
 
   const handlePatientAgeChange = (nextAge: string) => {
@@ -913,6 +1200,7 @@ export default function App() {
     setPatients((prev) =>
       prev.map((p) => (p.id === updatedPatient.id ? updatedPatient : p))
     );
+    pushWorkspaceToCloud(750);
   };
 
   const handlePatientCpfChange = (nextCpf: string) => {
@@ -927,6 +1215,7 @@ export default function App() {
     setPatients((prev) =>
       prev.map((p) => (p.id === updatedPatient.id ? updatedPatient : p))
     );
+    pushWorkspaceToCloud(750);
   };
 
   const handlePatientBirthDateChange = (nextBirthDate: string) => {
@@ -984,6 +1273,7 @@ export default function App() {
     setPatients((prev) =>
       prev.map((p) => (p.id === updatedPatient.id ? updatedPatient : p))
     );
+    pushWorkspaceToCloud(750);
   };
 
   const handlePatientGenderChange = (nextGender: 'M' | 'F' | 'Outro') => {
@@ -998,6 +1288,7 @@ export default function App() {
     setPatients((prev) =>
       prev.map((p) => (p.id === updatedPatient.id ? updatedPatient : p))
     );
+    pushWorkspaceToCloud(250);
   };
 
   const handleSpecialtyChange = (nextSpecialty: UltrasoundSpecialty | '') => {
@@ -1011,6 +1302,7 @@ export default function App() {
     };
     storageService.saveExam(updatedExam);
     setExams(storageService.getExams());
+    pushWorkspaceToCloud(250);
   };
 
   const handleTransducerChange = (nextTransducer: TransducerType | '') => {
@@ -1024,6 +1316,7 @@ export default function App() {
     };
     storageService.saveExam(updatedExam);
     setExams(storageService.getExams());
+    pushWorkspaceToCloud(250);
   };
 
   const handleFindingTextChange = (nextText: string) => {
@@ -1037,12 +1330,14 @@ export default function App() {
     };
     storageService.saveExam(updatedExam);
     setExams(storageService.getExams());
+    pushWorkspaceToCloud(750);
   };
 
   const activePatient = patients.find((p) => p.id === activePatientId) || patients[0];
   const activeExam = exams.find((e) => e.id === activeExamId) || exams[0];
 
   const handleLogout = () => {
+    workspaceSyncService.cancelPendingPush();
     void authService.logout();
     setSession(null);
     setExpiredStartupAccount(null);
@@ -1053,6 +1348,7 @@ export default function App() {
     setLoginNotice(null);
     setIsChatOpen(false);
     setActiveTab('diagnostic');
+    ensureBlankActiveExam();
   };
 
   if (isRestoringSession) {
@@ -1097,7 +1393,7 @@ export default function App() {
             setLoginNotice(null);
             setShowPaywallUpgrade(false);
             if (wasLoggedOut) {
-              refreshData();
+              ensureBlankActiveExam();
             }
           }}
         />
@@ -1153,13 +1449,21 @@ export default function App() {
                 onChangeTransducer={handleTransducerChange}
                 textFinding={findingText}
                 onChangeTextFinding={handleFindingTextChange}
-                hasCapturedImage={!!capturedImage}
+                hasCapturedImage={capturedImages.length > 0}
+                capturedImages={capturedImages}
+                activeImageIndex={activeImageIndex}
+                maxImages={MAX_EXAM_IMAGES}
+                onSelectImageIndex={(idx) => {
+                  setActiveImageIndex(idx);
+                  setActiveCaliperValue(null);
+                }}
+                onRemoveImage={handleRemoveCapturedImage}
                 imageViewer={
                   capturedImage ? (
                     <UltrasoundViewer
                       imageUrl={capturedImage}
                       originalImageUrl={originalCapturedImage}
-                      examTitle={`USG ${specialty ? t.specialties[specialty] : lang === 'pt' ? 'Geral' : 'General'} — ${activePatient.name || (lang === 'en' ? 'Patient' : 'Paciente')}`}
+                      examTitle={`USG ${specialty ? t.specialties[specialty] : lang === 'pt' ? 'Geral' : 'General'} — ${activePatient.name || (lang === 'en' ? 'Patient' : 'Paciente')}${capturedImages.length > 1 ? ` (${lang === 'en' ? 'Photo' : 'Foto'} ${activeImageIndex + 1}/${capturedImages.length})` : ''}`}
                       measurements={viewerMeasurements}
                       onMeasurementsChange={handleViewerMeasurementsChange}
                       onActiveCaliperChange={setActiveCaliperValue}
@@ -1171,6 +1475,7 @@ export default function App() {
                 }
                 onOpenLiveCamera={() => setIsCameraOpen(true)}
                 onUploadImage={applyImageToActiveExam}
+                onUploadImages={applyImagesToActiveExam}
                 onAnalyze={handleAnalyzeAndGenerateReport}
                 isAnalyzing={isAnalyzing}
                 isExtractingImageFields={isExtractingImageFields}
@@ -1219,10 +1524,12 @@ export default function App() {
                         patient={activePatient}
                         session={session}
                         imageDataUrl={capturedImage}
+                        imageDataUrls={capturedImages}
                         justGenerated={justGeneratedReport && !isAnalyzing}
                         onUpdateReport={(updated) => {
                           storageService.saveReport(updated);
                           setActiveReport(updated);
+                          pushWorkspaceToCloud(400);
                         }}
                       />
                     </div>
@@ -1283,13 +1590,14 @@ export default function App() {
       <DataManagementModal
         isOpen={isBackupModalOpen}
         onClose={() => setIsBackupModalOpen(false)}
-        onDataChanged={refreshData}
+        onDataChanged={restoreActiveExamFromStorage}
         patients={patients}
         exams={exams}
         activePatient={activePatient}
         activeExam={activeExam}
         activeReport={activeReport}
         activeImageDataUrl={capturedImage}
+        activeImageDataUrls={capturedImages}
         session={session}
       />
       <OfflineIndicator />

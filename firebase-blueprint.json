@@ -67,6 +67,30 @@
           "format": "date-time",
           "description": "Server timestamp when activeSessionId was last claimed by a login."
         },
+        "activeMobileSessionId": {
+          "type": "string",
+          "description": "Unique identifier of the active mobile device session for Pro multi-device accounts (1 mobile + 1 desktop).",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mobileSessionUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when activeMobileSessionId was last claimed."
+        },
+        "activeDesktopSessionId": {
+          "type": "string",
+          "description": "Unique identifier of the active desktop device session for Pro multi-device accounts (1 mobile + 1 desktop).",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "desktopSessionUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when activeDesktopSessionId was last claimed."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -231,6 +255,88 @@
         "language",
         "createdAt"
       ]
+    },
+    "SyncWorkspace": {
+      "title": "SyncWorkspace",
+      "description": "Private 24-hour real-time synchronized clinical workspace shared exclusively between the owner's 1 mobile and 1 desktop sessions.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Verified Firebase Authentication UID owning the workspace.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "patients": {
+          "type": "array",
+          "description": "Bounded list (max 30) of patients from the last 24 hours."
+        },
+        "exams": {
+          "type": "array",
+          "description": "Bounded list (max 30) of exams from the last 24 hours (active image compressed for fast sync)."
+        },
+        "reports": {
+          "type": "object",
+          "description": "Map of examId to StandardizedRadiologyReport from the last 24 hours."
+        },
+        "chatHistories": {
+          "type": "object",
+          "description": "Map of examId to ChatMessage array from the last 24 hours."
+        },
+        "activePatientId": {
+          "type": "string",
+          "description": "Currently selected patient ID across synced devices.",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "activeExamId": {
+          "type": "string",
+          "description": "Currently selected exam ID across synced devices.",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "updatedByDevice": {
+          "type": "string",
+          "enum": ["mobile", "desktop"],
+          "description": "Device class that authored the latest workspace revision."
+        },
+        "updatedBySessionId": {
+          "type": "string",
+          "description": "Session token of the device that wrote the latest revision (used for echo suppression).",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientRevision": {
+          "type": "number",
+          "description": "Monotonic client revision timestamp (ms) for deterministic conflict resolution."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest sync write."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp capped at 24 hours from updatedAt for automatic LGPD purge."
+        }
+      },
+      "required": [
+        "uid",
+        "patients",
+        "exams",
+        "reports",
+        "chatHistories",
+        "activePatientId",
+        "activeExamId",
+        "updatedByDevice",
+        "updatedBySessionId",
+        "clientRevision",
+        "updatedAt",
+        "expiresAt"
+      ]
     }
   },
   "firestore": {
@@ -239,6 +345,12 @@
         "$ref": "#/entities/UserProfile"
       },
       "description": "Private physician or student profile and trial/subscription metadata. Strictly owner-only read/create/update; no listing or deletion."
+    },
+    "/users/{userId}/sync_state/{docId}": {
+      "schema": {
+        "$ref": "#/entities/SyncWorkspace"
+      },
+      "description": "Private 24-hour real-time synced clinical workspace (fixed docId 'workspace') for Pro multi-device accounts (1 mobile + 1 desktop)."
     },
     "/install_events/{eventId}": {
       "schema": {
