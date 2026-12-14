@@ -190,6 +190,8 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
     calculatorType === 'fetal_hc' ||
     calculatorType === 'fetal_ac' ||
     calculatorType === 'fetal_fl' ||
+    calculatorType === 'fetal_nt' ||
+    calculatorType === 'fetal_morph_ratios' ||
     calculatorType === 'thyroid' ||
     calculatorType === 'prostate' ||
     calculatorType === 'testicle'
@@ -214,7 +216,7 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
   const [ac, setAc] = useState('');
   const [fl, setFl] = useState('');
 
-  // Additional fetal calculators: CRL dating, AFI 4 quadrants, CPR Doppler
+  // Additional fetal calculators: CRL dating, AFI 4 quadrants, CPR Doppler, Morphological calculators
   const [crl, setCrl] = useState('');
   const [q1, setQ1] = useState('');
   const [q2, setQ2] = useState('');
@@ -222,6 +224,14 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
   const [q4, setQ4] = useState('');
   const [mcaPi, setMcaPi] = useState('');
   const [uaPi, setUaPi] = useState('');
+  const [ntVal, setNtVal] = useState('');
+  const [utaRight, setUtaRight] = useState('');
+  const [utaLeft, setUtaLeft] = useState('');
+  const [utaTrimester, setUtaTrimester] = useState<'first' | 'second'>(
+    primaryMax !== undefined && primaryMax < 2 ? 'second' : 'first'
+  );
+  const [ofd, setOfd] = useState('');
+  const [tcd, setTcd] = useState('');
 
   const toCm = (v: number) => (unit === 'mm' ? v / 10 : v);
   const toMm = (v: number) => (unit === 'cm' ? v * 10 : v);
@@ -248,6 +258,11 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
     setQ4('');
     setMcaPi('');
     setUaPi('');
+    setNtVal('');
+    setUtaRight('');
+    setUtaLeft('');
+    setOfd('');
+    setTcd('');
   };
 
   const handleCopyText = async (text: string) => {
@@ -961,6 +976,545 @@ export const ContextualCardCalculator: React.FC<ContextualCardCalculatorProps> =
               'Informe o IP da ACM e o IP da Artéria Umbilical para calcular RCP = IP ACM / IP AU.',
               'Enter MCA PI and Umbilical Artery PI to calculate CPR = MCA PI / UA PI.',
               'Ingrese el IP de la ACM y de la Arteria Umbilical para calcular RCP = IP ACM / IP AU.'
+            )}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 0E. NUCHAL TRANSLUCENCY (NT) BY CRL (FMF / NICOLAIDES — 1ST TRI MORPHOLOGY)
+  // =========================================================================
+  if (calculatorType === 'fetal_nt') {
+    const vCrl = parseNum(crl);
+    const vNt = parseNum(ntVal);
+    const crlMm = vCrl ? toMm(vCrl) : null;
+    const ntMm = vNt ? toMm(vNt) : null;
+    const isCrlInWindow = crlMm !== null && crlMm >= 45 && crlMm <= 84;
+
+    // FMF reference approximation for CRL 45-84 mm: median (p50) & 95th percentile (p95)
+    const expectedP50 = isCrlInWindow && crlMm !== null ? 0.56 + 0.0172 * crlMm : null;
+    const expectedP95 = isCrlInWindow && crlMm !== null ? 1.24 + 0.0185 * crlMm : null;
+
+    let ntStatus: 'normal' | 'elevated' | 'high' | null = null;
+    if (ntMm !== null && expectedP95 !== null) {
+      if (ntMm >= 3.5) ntStatus = 'high';
+      else if (ntMm >= expectedP95) ntStatus = 'elevated';
+      else ntStatus = 'normal';
+    }
+
+    const summaryText =
+      crlMm !== null && ntMm !== null && expectedP95 !== null
+        ? tr(
+            `TN: ${fmt(ntMm, 1)} mm para CCN ${fmt(crlMm, 1)} mm (p50: ${fmt(expectedP50!, 1)} mm · p95: ${fmt(expectedP95, 1)} mm) — ${
+              ntStatus === 'high'
+                ? 'Acentuadamente aumentada (≥ 3,5 mm)'
+                : ntStatus === 'elevated'
+                ? 'Aumentada (≥ p95)'
+                : 'Normal (< p95)'
+            }`,
+            `NT: ${fmt(ntMm, 1)} mm for CRL ${fmt(crlMm, 1)} mm (p50: ${fmt(expectedP50!, 1)} mm · p95: ${fmt(expectedP95, 1)} mm) — ${
+              ntStatus === 'high'
+                ? 'Markedly increased (≥ 3.5 mm)'
+                : ntStatus === 'elevated'
+                ? 'Increased (≥ 95th percentile)'
+                : 'Normal (< 95th percentile)'
+            }`,
+            `TN: ${fmt(ntMm, 1)} mm para LCC ${fmt(crlMm, 1)} mm (p50: ${fmt(expectedP50!, 1)} mm · p95: ${fmt(expectedP95, 1)} mm) — ${
+              ntStatus === 'high'
+                ? 'Acentuadamente aumentada (≥ 3,5 mm)'
+                : ntStatus === 'elevated'
+                ? 'Aumentada (≥ p95)'
+                : 'Normal (< p95)'
+            }`
+          )
+        : '';
+
+    return (
+      <div className="mt-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3">
+        {renderUnitHeader(
+          tr(
+            'Translucência Nucal por CCN (FMF · 11–13s6d)',
+            'Nuchal Translucency by CRL (FMF · 11–13w6d)',
+            'Translucencia Nucal por LCC (FMF · 11–13s6d)'
+          ),
+          Boolean(crl || ntVal)
+        )}
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+              {tr('CCN / CRL', 'CRL', 'LCC / CRL')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={crl}
+              onChange={(e) => setCrl(e.target.value)}
+              placeholder={unit === 'mm' ? '62' : '6,2'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+              {tr('TN medida', 'Measured NT', 'TN medida')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={ntVal}
+              onChange={(e) => setNtVal(e.target.value)}
+              placeholder={unit === 'mm' ? '1,6' : '0,16'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+        </div>
+
+        {crlMm !== null && !isCrlInWindow ? (
+          <p className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+            {tr(
+              'O rastreamento da TN pela FMF é válido para CCN entre 45 e 84 mm (11s0d a 13s6d).',
+              'FMF NT screening is valid for CRL between 45 and 84 mm (11w0d to 13w6d).',
+              'El tamizaje de TN según FMF es válido para LCC entre 45 y 84 mm (11s0d a 13s6d).'
+            )}
+          </p>
+        ) : expectedP50 !== null && expectedP95 !== null ? (
+          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70 space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  {tr('Referência FMF para CCN', 'FMF reference for CRL', 'Referencia FMF para LCC')}{' '}
+                  {fmt(crlMm!, 1)} mm:{' '}
+                  <span className="font-bold text-slate-900 dark:text-slate-100">
+                    p50 {fmt(expectedP50, 1)} mm · p95 {fmt(expectedP95, 1)} mm
+                  </span>
+                </p>
+                {ntMm !== null && ntStatus && (
+                  <p
+                    className={`text-xs font-bold ${
+                      ntStatus === 'high'
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : ntStatus === 'elevated'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {ntStatus === 'high'
+                      ? tr(
+                          `TN ${fmt(ntMm, 1)} mm — Acentuadamente aumentada (≥ 3,5 mm · > p99)`,
+                          `NT ${fmt(ntMm, 1)} mm — Markedly increased (≥ 3.5 mm · > 99th pct)`,
+                          `TN ${fmt(ntMm, 1)} mm — Acentuadamente aumentada (≥ 3,5 mm · > p99)`
+                        )
+                      : ntStatus === 'elevated'
+                      ? tr(
+                          `TN ${fmt(ntMm, 1)} mm — Aumentada (≥ p95 de ${fmt(expectedP95, 1)} mm)`,
+                          `NT ${fmt(ntMm, 1)} mm — Increased (≥ 95th pct of ${fmt(expectedP95, 1)} mm)`,
+                          `TN ${fmt(ntMm, 1)} mm — Aumentada (≥ p95 de ${fmt(expectedP95, 1)} mm)`
+                        )
+                      : tr(
+                          `TN ${fmt(ntMm, 1)} mm — Normal (< p95 de ${fmt(expectedP95, 1)} mm)`,
+                          `NT ${fmt(ntMm, 1)} mm — Normal (< 95th pct of ${fmt(expectedP95, 1)} mm)`,
+                          `TN ${fmt(ntMm, 1)} mm — Normal (< p95 de ${fmt(expectedP95, 1)} mm)`
+                        )}
+                  </p>
+                )}
+              </div>
+              {summaryText && (
+                <button
+                  type="button"
+                  onClick={() => handleCopyText(summaryText)}
+                  className="px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1 shrink-0"
+                >
+                  {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                  <span>{copied ? tr('Copiado', 'Copied', 'Copiado') : tr('Copiar', 'Copy', 'Copiar')}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr(
+              'Informe o CCN (45–84 mm) e a TN medida para obter o p50, o p95 e a classificação FMF.',
+              'Enter CRL (45–84 mm) and measured NT to check p50, p95, and FMF classification.',
+              'Ingrese el LCC (45–84 mm) y la TN medida para obtener p50, p95 y clasificación FMF.'
+            )}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 0F. UTERINE ARTERY DOPPLER — MEAN PI (1ST & 2ND TRIMESTER MORPHOLOGY)
+  // =========================================================================
+  if (calculatorType === 'fetal_uterine_pi') {
+    const vRight = parseNum(utaRight);
+    const vLeft = parseNum(utaLeft);
+    const meanPi = vRight !== null && vLeft !== null ? (vRight + vLeft) / 2 : null;
+    const p95Cutoff = utaTrimester === 'first' ? 2.35 : 1.45;
+    const isElevated = meanPi !== null && meanPi > p95Cutoff;
+
+    const summaryText =
+      meanPi !== null
+        ? tr(
+            `Doppler Artérias Uterinas (${utaTrimester === 'first' ? '1º Tri' : '2º Tri'}): IP D ${fmt(vRight!, 2)} · IP E ${fmt(vLeft!, 2)} · IP Médio: ${fmt(meanPi, 2)} (${
+              isElevated
+                ? `acima do p95 de ${fmt(p95Cutoff, 2)} — resistência uteroplacentária aumentada`
+                : `normal, < ${fmt(p95Cutoff, 2)}`
+            })`,
+            `Uterine Artery Doppler (${utaTrimester === 'first' ? '1st Tri' : '2nd Tri'}): Right PI ${fmt(vRight!, 2)} · Left PI ${fmt(vLeft!, 2)} · Mean PI: ${fmt(meanPi, 2)} (${
+              isElevated
+                ? `above 95th pct ${fmt(p95Cutoff, 2)} — increased uteroplacental resistance`
+                : `normal, < ${fmt(p95Cutoff, 2)}`
+            })`,
+            `Doppler Arterias Uterinas (${utaTrimester === 'first' ? '1.er Tri' : '2.º Tri'}): IP D ${fmt(vRight!, 2)} · IP I ${fmt(vLeft!, 2)} · IP Medio: ${fmt(meanPi, 2)} (${
+              isElevated
+                ? `encima de p95 ${fmt(p95Cutoff, 2)} — resistencia uteroplacentaria aumentada`
+                : `normal, < ${fmt(p95Cutoff, 2)}`
+            })`
+          )
+        : '';
+
+    return (
+      <div className="mt-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3">
+        {renderUnitHeader(
+          tr(
+            'IP Médio das Artérias Uterinas (Pré-eclâmpsia)',
+            'Mean Uterine Artery PI (Pre-eclampsia Screening)',
+            'IP Medio de Arterias Uterinas (Preeclampsia)'
+          ),
+          Boolean(utaRight || utaLeft),
+          false
+        )}
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setUtaTrimester('first')}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+              utaTrimester === 'first'
+                ? 'bg-teal-700 text-white border-teal-700'
+                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            {tr('1º Tri (11–14s · p95 2,35)', '1st Tri (11–14w · p95 2.35)', '1.er Tri (11–14s · p95 2,35)')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setUtaTrimester('second')}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+              utaTrimester === 'second'
+                ? 'bg-teal-700 text-white border-teal-700'
+                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            {tr('2º Tri (20–24s · p95 1,45)', '2nd Tri (20–24w · p95 1.45)', '2.º Tri (20–24s · p95 1,45)')}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 items-end">
+          <div className="flex flex-col">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1 leading-tight">
+              {tr('IP Uterina Direita', 'Right Uterine PI', 'IP Uterina Derecha')}
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={utaRight}
+              onChange={(e) => setUtaRight(e.target.value)}
+              placeholder={utaTrimester === 'first' ? '1,85' : '1,05'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+          <div className="flex flex-col">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1 leading-tight">
+              {tr('IP Uterina Esquerda', 'Left Uterine PI', 'IP Uterina Izquierda')}
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={utaLeft}
+              onChange={(e) => setUtaLeft(e.target.value)}
+              placeholder={utaTrimester === 'first' ? '1,95' : '1,12'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+        </div>
+
+        {meanPi !== null ? (
+          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {tr('IP Médio', 'Mean PI', 'IP Medio')}: {fmt(meanPi, 2)}
+                </p>
+                <p
+                  className={`text-xs font-semibold ${
+                    isElevated
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {isElevated
+                    ? tr(
+                        `Acima do p95 (> ${fmt(p95Cutoff, 2)}) — Resistência uteroplacentária aumentada`,
+                        `Above 95th percentile (> ${fmt(p95Cutoff, 2)}) — Increased uteroplacental resistance`,
+                        `Por encima de p95 (> ${fmt(p95Cutoff, 2)}) — Resistencia uteroplacentaria aumentada`
+                      )
+                    : tr(
+                        `Normal (≤ ${fmt(p95Cutoff, 2)} para ${utaTrimester === 'first' ? '1º' : '2º'} trimestre)`,
+                        `Normal (≤ ${fmt(p95Cutoff, 2)} for ${utaTrimester === 'first' ? '1st' : '2nd'} trimester)`,
+                        `Normal (≤ ${fmt(p95Cutoff, 2)} para ${utaTrimester === 'first' ? '1.er' : '2.º'} trimestre)`
+                      )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopyText(summaryText)}
+                className="px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1 shrink-0"
+              >
+                {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? tr('Copiado', 'Copied', 'Copiado') : tr('Copiar', 'Copy', 'Copiar')}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr(
+              'Informe o IP das artérias uterinas direita e esquerda para calcular o IP médio = (D + E) / 2.',
+              'Enter right and left uterine artery PI to calculate Mean PI = (R + L) / 2.',
+              'Ingrese el IP de las arterias uterinas derecha e izquierda para calcular el IP medio = (D + I) / 2.'
+            )}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 0G. FETAL MORPHOLOGICAL RATIOS & TCD (2ND TRIMESTER ANATOMY)
+  // =========================================================================
+  if (calculatorType === 'fetal_morph_ratios') {
+    const vBpd = parseNum(bpd);
+    const vOfd = parseNum(ofd);
+    const vHc = parseNum(hc);
+    const vAc = parseNum(ac);
+    const vFl = parseNum(fl);
+    const vTcd = parseNum(tcd);
+
+    const bpdMm = vBpd ? toMm(vBpd) : null;
+    const ofdMm = vOfd ? toMm(vOfd) : null;
+    const hcMm = vHc ? toMm(vHc) : null;
+    const acMm = vAc ? toMm(vAc) : null;
+    const flMm = vFl ? toMm(vFl) : null;
+    const tcdMm = vTcd ? toMm(vTcd) : null;
+
+    const cephalicIndex = bpdMm && ofdMm ? (bpdMm / ofdMm) * 100 : null;
+    const hcAcRatio = hcMm && acMm ? hcMm / acMm : null;
+    const flAcPct = flMm && acMm ? (flMm / acMm) * 100 : null;
+    const tcdEstWeeks = tcdMm !== null && tcdMm >= 14 && tcdMm <= 24 ? tcdMm : null;
+
+    const results: Array<{ label: string; value: string; status: 'normal' | 'alert'; detail: string }> = [];
+
+    if (cephalicIndex !== null) {
+      const isLow = cephalicIndex < 70;
+      const isHigh = cephalicIndex > 86;
+      results.push({
+        label: tr('Índice Cefálico (DBP/DOF)', 'Cephalic Index (BPD/OFD)', 'Índice Cefálico (DBP/DOF)'),
+        value: `${fmt(cephalicIndex, 1)}%`,
+        status: isLow || isHigh ? 'alert' : 'normal',
+        detail: isLow
+          ? tr('Dolicocefalia (< 70%)', 'Dolichocephaly (< 70%)', 'Dolicocefalia (< 70%)')
+          : isHigh
+          ? tr('Braquicefalia (> 86%)', 'Brachycephaly (> 86%)', 'Braquicefalia (> 86%)')
+          : tr('Normal (70–86%)', 'Normal (70–86%)', 'Normal (70–86%)'),
+      });
+    }
+
+    if (hcAcRatio !== null) {
+      const isOut = hcAcRatio < 1.07 || hcAcRatio > 1.22;
+      results.push({
+        label: tr('Relação CC / CA', 'HC / AC Ratio', 'Relación CC / CA'),
+        value: fmt(hcAcRatio, 2),
+        status: isOut ? 'alert' : 'normal',
+        detail: isOut
+          ? tr('Fora da faixa habitual do 2º tri (1,07–1,22)', 'Outside typical 2nd tri range (1.07–1.22)', 'Fuera del rango habitual del 2.º tri (1,07–1,22)')
+          : tr('Proporcional (1,07–1,22 no 2º tri)', 'Proportional (1.07–1.22 in 2nd tri)', 'Proporcional (1,07–1,22 en 2.º tri)'),
+      });
+    }
+
+    if (flAcPct !== null) {
+      const isLow = flAcPct < 20;
+      const isHigh = flAcPct > 24;
+      results.push({
+        label: tr('Relação CF / CA', 'FL / AC Ratio', 'Relación LF / CA'),
+        value: `${fmt(flAcPct, 1)}%`,
+        status: isLow || isHigh ? 'alert' : 'normal',
+        detail: isLow
+          ? tr('< 20% (avaliar macrossomia / desproporção)', '< 20% (evaluate macrosomia / disproportion)', '< 20% (evaluar macrosomía / desproporción)')
+          : isHigh
+          ? tr('> 24% (avaliar RCIU assimétrica)', '> 24% (evaluate asymmetric FGR)', '> 24% (evaluar RCIU asimétrica)')
+          : tr('Normal (20–24%)', 'Normal (20–24%)', 'Normal (20–24%)'),
+      });
+    }
+
+    if (tcdMm !== null) {
+      results.push({
+        label: tr('Diâmetro Transcerebelar (DTC)', 'Transcerebellar Diameter (TCD)', 'Diámetro Transcerebeloso (DTC)'),
+        value: `${fmt(tcdMm, 1)} mm`,
+        status: 'normal',
+        detail:
+          tcdEstWeeks !== null
+            ? tr(
+                `Compatível com ~${fmt(tcdEstWeeks, 1)} semanas (regra 1 mm ≈ 1 sem entre 14–24s)`,
+                `Consistent with ~${fmt(tcdEstWeeks, 1)} weeks (1 mm ≈ 1 wk between 14–24w)`,
+                `Compatible con ~${fmt(tcdEstWeeks, 1)} semanas (regla 1 mm ≈ 1 sem entre 14–24s)`
+              )
+            : tr(
+                'Regra linear 1 mm ≈ 1 sem aplica-se entre 14 e 24 mm',
+                'Linear 1 mm ≈ 1 wk rule applies between 14 and 24 mm',
+                'La regla lineal 1 mm ≈ 1 sem aplica entre 14 y 24 mm'
+              ),
+      });
+    }
+
+    const summaryText = results
+      .map((r) => `${r.label}: ${r.value} (${r.detail})`)
+      .join(' · ');
+
+    return (
+      <div className="mt-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3">
+        {renderUnitHeader(
+          tr(
+            'Índices Morfológicos Fetais (2º Trimestre)',
+            'Fetal Morphological Indices (2nd Trimester)',
+            'Índices Morfológicos Fetales (2.º Trimestre)'
+          ),
+          Boolean(bpd || ofd || hc || ac || fl || tcd)
+        )}
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 items-end">
+          <div className="flex flex-col">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1 leading-tight">
+              {tr('DBP', 'BPD', 'DBP')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={bpd}
+              onChange={(e) => setBpd(e.target.value)}
+              placeholder={unit === 'mm' ? '52' : '5,2'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+          <div className="flex flex-col">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1 leading-tight">
+              {tr('DOF', 'OFD', 'DOF')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={ofd}
+              onChange={(e) => setOfd(e.target.value)}
+              placeholder={unit === 'mm' ? '66' : '6,6'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+          <div className="flex flex-col">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1 leading-tight">
+              {tr('CC', 'HC', 'CC')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={hc}
+              onChange={(e) => setHc(e.target.value)}
+              placeholder={unit === 'mm' ? '195' : '19,5'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+          <div className="flex flex-col">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1 leading-tight">
+              {tr('CA', 'AC', 'CA')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={ac}
+              onChange={(e) => setAc(e.target.value)}
+              placeholder={unit === 'mm' ? '170' : '17,0'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+          <div className="flex flex-col">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1 leading-tight">
+              {tr('CF', 'FL', 'LF')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={fl}
+              onChange={(e) => setFl(e.target.value)}
+              placeholder={unit === 'mm' ? '37' : '3,7'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+          <div className="flex flex-col">
+            <label
+              title={tr('Diâmetro Transcerebelar (Cerebelo)', 'Transcerebellar Diameter (Cerebellum)', 'Diámetro Transcerebeloso (Cerebelo)')}
+              className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1 leading-tight"
+            >
+              {tr('DTC', 'TCD', 'DTC')} ({unit})
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={tcd}
+              onChange={(e) => setTcd(e.target.value)}
+              placeholder={unit === 'mm' ? '22' : '2,2'}
+              className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+            />
+          </div>
+        </div>
+
+        {results.length > 0 ? (
+          <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800/70 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-1.5 flex-1">
+                {results.map((r) => (
+                  <div key={r.label} className="text-xs">
+                    <span className="font-bold text-slate-900 dark:text-slate-100">
+                      {r.label}: {r.value}
+                    </span>{' '}
+                    <span
+                      className={`font-semibold ${
+                        r.status === 'alert'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      — {r.detail}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopyText(summaryText)}
+                className="px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1 shrink-0"
+              >
+                {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? tr('Copiado', 'Copied', 'Copiado') : tr('Copiar', 'Copy', 'Copiar')}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {tr(
+              'Preencha qualquer par de medidas (DBP+DOF, CC+CA, CF+CA ou DTC) para calcular automaticamente os índices morfológicos.',
+              'Enter any pair of measurements (BPD+OFD, HC+AC, FL+AC, or TCD) to calculate morphological ratios automatically.',
+              'Ingrese cualquier par de medidas (DBP+DOF, CC+CA, LF+CA o DTC) para calcular automáticamente los índices morfológicos.'
             )}
           </p>
         )}

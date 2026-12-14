@@ -1,3 +1,5 @@
+import type { ClinicRole } from './clinic';
+
 export type SubscriptionStatus = 'trial' | 'active' | 'expired';
 
 type BillingPhase = 'trial' | 'month1_activation' | 'recurring_monthly' | 'none';
@@ -79,6 +81,11 @@ export interface AuthSession {
   planTier?: PlanTier;
   multiDeviceSyncEnabled?: boolean;
   clinicAccessEnabled?: boolean;
+  clinicId?: string;
+  clinicOwnerUid?: string;
+  clinicRole?: ClinicRole;
+  isClinicOwner?: boolean;
+  mustChangePassword?: boolean;
   deviceSlot?: DeviceSlot;
 }
 
@@ -93,7 +100,7 @@ export interface ExpiredAccountPreview {
 
 export type LoginResult =
   | { ok: true; session: AuthSession }
-  | { ok: false; reason: 'INVALID_CREDENTIALS' | 'ERROR'; message: string }
+  | { ok: false; reason: 'INVALID_CREDENTIALS' | 'ACCESS_DISABLED' | 'ERROR'; message: string }
   | { ok: false; reason: 'EMAIL_NOT_VERIFIED'; email: string; message: string }
   | {
       ok: false;

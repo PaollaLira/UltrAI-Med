@@ -405,6 +405,19 @@
           "minLength": 0,
           "maxLength": 160
         },
+        "clinicPlan": {
+          "type": "string",
+          "enum": ["solo", "equipe", "custom"],
+          "description": "Active UltrAI Med Clínica subscription tier controlling maximum active doctor and reception staff logins."
+        },
+        "maxDoctors": {
+          "type": "number",
+          "description": "Maximum concurrent active doctor (medico) staff logins allowed for this clinic (1 to 25)."
+        },
+        "maxReceptionists": {
+          "type": "number",
+          "description": "Maximum concurrent active reception (recepcao) staff logins allowed for this clinic (1 to 10)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -866,6 +879,89 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ClinicMembership": {
+      "title": "ClinicMembership",
+      "description": "Authorized clinic staff login membership provisioned by the clinic owner (Gestor) for Recepção or Médico team members, enforcing role locking, instant revocation, and mandatory first-login password change.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID of the provisioned staff member matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clinicId": {
+          "type": "string",
+          "description": "Target clinic document ID (clinic-<ownerUid>).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Verified Firebase Authentication UID of the clinic owner (Gestor).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Login email address assigned to the clinic staff member.",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "description": "Full display name of the clinic team member.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["recepcao", "medico"],
+          "description": "Assigned operational role locked to this staff member."
+        },
+        "crm": {
+          "type": "string",
+          "description": "Medical license number (CRM) for medico staff members; empty string for recepcao.",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the staff member is currently allowed to sign in and access clinic data."
+        },
+        "mustChangePassword": {
+          "type": "boolean",
+          "description": "Whether the staff member must define a personal password before entering the clinic workspace."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the membership was created by the Gestor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest membership update."
+        }
+      },
+      "required": [
+        "uid",
+        "clinicId",
+        "ownerUid",
+        "email",
+        "name",
+        "role",
+        "crm",
+        "active",
+        "mustChangePassword",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -881,29 +977,35 @@
       },
       "description": "Private 24-hour real-time synced clinical workspace (fixed docId 'workspace') for Pro multi-device accounts (1 mobile + 1 desktop)."
     },
+    "/clinic_memberships/{memberId}": {
+      "schema": {
+        "$ref": "#/entities/ClinicMembership"
+      },
+      "description": "Clinic staff RBAC memberships managed by the clinic owner (Gestor). Staff members may only read their own record and clear mustChangePassword once after updating their password."
+    },
     "/clinics/{clinicId}": {
       "schema": {
         "$ref": "#/entities/ClinicProfile"
       },
-      "description": "Clinic profile, branding, rooms, exam price table, and physician roster for UltrAI Med Clínica. Strictly gated to verified paollalira@outlook.com."
+      "description": "Clinic profile, branding, rooms, exam price table, and physician roster for UltrAI Med Clínica. Readable by the clinic owner and active staff; writable only by the clinic owner."
     },
     "/clinics/{clinicId}/appointments/{appointmentId}": {
       "schema": {
         "$ref": "#/entities/ClinicAppointment"
       },
-      "description": "Real-time ultrasound clinic schedule, reception queue, financial payout tracking, and released reports. Strictly gated to verified paollalira@outlook.com."
+      "description": "Real-time ultrasound clinic schedule, reception queue, financial payout tracking, and released reports. Accessible to the clinic owner and active clinic staff with role-scoped update permissions."
     },
     "/clinics/{clinicId}/messages/{messageId}": {
       "schema": {
         "$ref": "#/entities/ClinicMessage"
       },
-      "description": "Real-time internal clinic team chat messages across Gestor, Recepção, and Médico channels. Strictly gated to verified paollalira@outlook.com."
+      "description": "Real-time internal clinic team chat messages across Gestor, Recepção, and Médico channels. Accessible to the clinic owner and active clinic staff."
     },
     "/clinics/{clinicId}/quotes/{quoteId}": {
       "schema": {
         "$ref": "#/entities/ClinicQuote"
       },
-      "description": "Patient exam budgets/quotes managed by Reception and Manager. Strictly gated to verified paollalira@outlook.com."
+      "description": "Patient exam budgets/quotes managed by Reception and Manager. Accessible to the clinic owner and active recepcao staff."
     },
     "/install_events/{eventId}": {
       "schema": {

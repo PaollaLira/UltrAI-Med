@@ -29,7 +29,10 @@ export type CalculatorType =
   | 'fetal_ac'
   | 'fetal_fl'
   | 'fetal_afi'
-  | 'fetal_cpr';
+  | 'fetal_cpr'
+  | 'fetal_nt'
+  | 'fetal_uterine_pi'
+  | 'fetal_morph_ratios';
 
 interface LocalizedText {
   pt: string;
@@ -51,6 +54,7 @@ export interface ReferenceMeasurement {
   altMax?: number;
   clinicalNote: LocalizedText;
   calculatorType?: CalculatorType;
+  isMorphologic?: boolean;
   volumeMin?: number;
   volumeMax?: number;
   density?: number;
@@ -167,6 +171,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     minVal: 2.0,
     maxVal: 84.0,
     calculatorType: 'fetal_crl',
+    isMorphologic: true,
     clinicalNote: {
       pt: 'Parâmetro mais preciso para datação da idade gestacional no 1º trimestre (erro ± 3–5 dias).',
       en: 'Most accurate parameter for 1st trimester gestational age dating (± 3–5 days).',
@@ -205,10 +210,11 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     id: 'fet-1-tn',
     group: 'fetal',
     trimester: 'first',
+    isMorphologic: true,
     category: {
-      pt: '1º Trimestre (11–13s6d)',
-      en: '1st Trimester (11–13w6d)',
-      es: '1.er Trimestre (11–13s6d)',
+      pt: 'Morfológico 1º Tri (11–13s6d)',
+      en: '1st Tri Morphology (11–13w6d)',
+      es: 'Morfológico 1.er Tri (11–13s6d)',
     },
     structure: {
       pt: 'Translucência Nucal (TN)',
@@ -216,17 +222,75 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
       es: 'Translucencia Nucal (TN)',
     },
     normalRange: {
-      pt: '< 2,5 (p95 varia ~2,1 a 2,8 para CCN 45–84 mm)',
-      en: '< 2.5 (95th percentile ~2.1–2.8 for CRL 45–84 mm)',
-      es: '< 2,5 (p95 varía ~2,1 a 2,8 para LCC 45–84 mm)',
+      pt: '< p95 para CCN (45–84 mm) · atenção ≥ 2,5 / ≥ 3,5',
+      en: '< 95th percentile for CRL (45–84 mm) · alert ≥ 2.5 / ≥ 3.5',
+      es: '< p95 para LCC (45–84 mm) · atención ≥ 2,5 / ≥ 3,5',
     },
     unit: 'mm',
     minVal: 0.5,
     maxVal: 2.5,
+    calculatorType: 'fetal_nt',
     clinicalNote: {
-      pt: 'Corte sagital mediano estrito em posição neutra (critérios FMF). TN ≥ 3,5 mm indica investigação detalhada.',
-      en: 'Strict midsagittal view in neutral position (FMF criteria). NT ≥ 3.5 mm warrants targeted diagnostic evaluation.',
-      es: 'Corte sagital medio estricto en posición neutra (criterios FMF). TN ≥ 3,5 mm requiere evaluación diagnóstica detallada.',
+      pt: 'Corte sagital mediano estrito em posição neutra (critérios FMF). Use a calculadora para checar p50 e p95 conforme o CCN.',
+      en: 'Strict midsagittal view in neutral position (FMF criteria). Use the calculator to check p50 and p95 by CRL.',
+      es: 'Corte sagital medio estricto en posición neutra (criterios FMF). Use la calculadora para verificar p50 y p95 según LCC.',
+    },
+  },
+  {
+    id: 'fet-1-on-dv',
+    group: 'fetal',
+    trimester: 'first',
+    isMorphologic: true,
+    category: {
+      pt: 'Morfológico 1º Tri (11–13s6d)',
+      en: '1st Tri Morphology (11–13w6d)',
+      es: 'Morfológico 1.er Tri (11–13s6d)',
+    },
+    structure: {
+      pt: 'Marcadores 1º Tri: Osso Nasal, Ducto Venoso e Tricúspide',
+      en: '1st Tri Markers: Nasal Bone, Ductus Venosus & Tricuspid',
+      es: 'Marcadores 1.er Tri: Hueso Nasal, Ductus Venoso y Tricúspide',
+    },
+    normalRange: {
+      pt: 'ON presente · DV onda-A positiva (IP < 1,2) · Sem refluxo tricúspide',
+      en: 'NB present · DV positive a-wave (PI < 1.2) · No tricuspid regurgitation',
+      es: 'HN presente · DV onda-A positiva (IP < 1,2) · Sin reflujo tricuspídeo',
+    },
+    unit: '',
+    clinicalNote: {
+      pt: 'Avaliação complementar à TN (critérios FMF) para refinamento de risco de aneuploidias e cardiopatias congênitas.',
+      en: 'Adjunctive FMF markers alongside NT to refine aneuploidy and congenital heart defect screening.',
+      es: 'Evaluación complementaria a la TN (criterios FMF) para refinar el tamizaje de aneuploidías y cardiopatías.',
+    },
+  },
+  {
+    id: 'fet-1-uterinas',
+    group: 'fetal',
+    trimester: 'first',
+    isMorphologic: true,
+    category: {
+      pt: 'Morfológico 1º Tri (11–13s6d)',
+      en: '1st Tri Morphology (11–13w6d)',
+      es: 'Morfológico 1.er Tri (11–13s6d)',
+    },
+    structure: {
+      pt: 'Doppler das Artérias Uterinas — IP Médio (1º Tri)',
+      en: 'Uterine Artery Doppler — Mean PI (1st Tri)',
+      es: 'Doppler de Arterias Uterinas — IP Medio (1.er Tri)',
+    },
+    normalRange: {
+      pt: 'IP médio < 2,35 (p95 em 11–13s6d)',
+      en: 'Mean PI < 2.35 (95th percentile at 11–13w6d)',
+      es: 'IP medio < 2,35 (p95 en 11–13s6d)',
+    },
+    unit: 'IP',
+    minVal: 0.6,
+    maxVal: 2.35,
+    calculatorType: 'fetal_uterine_pi',
+    clinicalNote: {
+      pt: 'Rastreamento precoce de pré-eclâmpsia e RCIU (FMF/ISUOG). IP médio = (IP UtA D + IP UtA E) / 2.',
+      en: 'Early screening for pre-eclampsia and FGR (FMF/ISUOG). Mean PI = (Right UtA PI + Left UtA PI) / 2.',
+      es: 'Tamizaje precoz de preeclampsia y RCIU (FMF/ISUOG). IP medio = (IP UtA D + IP UtA I) / 2.',
     },
   },
 
@@ -254,6 +318,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     minVal: 25,
     maxVal: 72,
     calculatorType: 'fetal_bpd',
+    isMorphologic: true,
     clinicalNote: {
       pt: 'Plano transtalâmico incluindo tálamos, cavum do septo pelúcido e foice cerebral.',
       en: 'Transthalamic plane including thalami, cavum septi pellucidi, and falx cerebri.',
@@ -283,6 +348,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     minVal: 95,
     maxVal: 265,
     calculatorType: 'fetal_hc',
+    isMorphologic: true,
     clinicalNote: {
       pt: 'Menos suscetível a variações de formato craniano (dolicocefalia/braquicefalia) que o DBP isolado.',
       en: 'Less affected by fetal head shape variations (dolichocephaly/brachycephaly) than BPD alone.',
@@ -312,6 +378,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     minVal: 80,
     maxVal: 245,
     calculatorType: 'fetal_ac',
+    isMorphologic: true,
     clinicalNote: {
       pt: 'Corte abdominal circular contendo estômago, veia porta umbilical ("J") e arcos costais simétricos.',
       en: 'Circular abdominal plane with stomach bubble, umbilical portion of left portal vein ("J"), and symmetric ribs.',
@@ -341,6 +408,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     minVal: 14,
     maxVal: 54,
     calculatorType: 'fetal_fl',
+    isMorphologic: true,
     clinicalNote: {
       pt: 'Medir apenas a diáfise ossificada, mantendo ângulo próximo de 90° com o feixe sonoro.',
       en: 'Measure only the ossified diaphysis perpendicular to the ultrasound beam.',
@@ -348,13 +416,42 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     },
   },
   {
+    id: 'fet-2-morph-indices',
+    group: 'fetal',
+    trimester: 'second',
+    isMorphologic: true,
+    category: {
+      pt: 'Morfológico 2º Tri (20–24s)',
+      en: '2nd Tri Morphology (20–24w)',
+      es: 'Morfológico 2.º Tri (20–24s)',
+    },
+    structure: {
+      pt: 'Índices Morfológicos Fetais (IC, CC/CA, CF/CA e DTC)',
+      en: 'Fetal Morphological Indices (CI, HC/AC, FL/AC & TCD)',
+      es: 'Índices Morfológicos Fetales (IC, CC/CA, LF/CA y DTC)',
+    },
+    normalRange: {
+      pt: 'IC: 70–86% · CC/CA: 1,07–1,22 · CF/CA: 20–24% · DTC ≈ IG (14–24s)',
+      en: 'CI: 70–86% · HC/AC: 1.07–1.22 · FL/AC: 20–24% · TCD ≈ GA (14–24w)',
+      es: 'IC: 70–86% · CC/CA: 1,07–1,22 · LF/CA: 20–24% · DTC ≈ EG (14–24s)',
+    },
+    unit: '',
+    calculatorType: 'fetal_morph_ratios',
+    clinicalNote: {
+      pt: 'Avalia formato craniano (dolico/braquicefalia), proporcionalidade corporal, rastreio de displasias esqueléticas e datação cerebelar.',
+      en: 'Evaluates head shape (dolicho/brachycephaly), body proportionality, skeletal dysplasia screening, and cerebellar dating.',
+      es: 'Evalúa forma craneal (dolico/braquicefalia), proporcionalidad corporal, displasias esqueléticas y datación cerebelosa.',
+    },
+  },
+  {
     id: 'fet-2-ventriculo',
     group: 'fetal',
     trimester: 'second',
+    isMorphologic: true,
     category: {
-      pt: '2º Trimestre (Morfológico)',
-      en: '2nd Trimester (Anatomy)',
-      es: '2.º Trimestre (Morfológico)',
+      pt: 'Morfológico 2º Tri (SNC)',
+      en: '2nd Tri Morphology (CNS)',
+      es: 'Morfológico 2.º Tri (SNC)',
     },
     structure: {
       pt: 'Átrio do Ventrículo Lateral Cerebral',
@@ -376,13 +473,44 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     },
   },
   {
+    id: 'fet-2-dtc',
+    group: 'fetal',
+    trimester: 'second',
+    isMorphologic: true,
+    category: {
+      pt: 'Morfológico 2º Tri (SNC)',
+      en: '2nd Tri Morphology (CNS)',
+      es: 'Morfológico 2.º Tri (SNC)',
+    },
+    structure: {
+      pt: 'Diâmetro Transcerebelar (DTC / Cerebelo)',
+      en: 'Transcerebellar Diameter (TCD / Cerebellum)',
+      es: 'Diámetro Transcerebeloso (DTC / Cerebelo)',
+    },
+    normalRange: {
+      pt: '18s: ~18 · 20s: ~20 · 22s: ~22 · 24s: ~24',
+      en: '18w: ~18 · 20w: ~20 · 22w: ~22 · 24w: ~24',
+      es: '18s: ~18 · 20s: ~20 · 22s: ~22 · 24s: ~24',
+    },
+    unit: 'mm',
+    minVal: 14.0,
+    maxVal: 26.0,
+    calculatorType: 'fetal_morph_ratios',
+    clinicalNote: {
+      pt: 'Entre 14 e 24 semanas, o DTC em milímetros equivale aproximadamente à idade gestacional em semanas (pouco afetado pela RCIU).',
+      en: 'Between 14 and 24 weeks, TCD in millimeters roughly equals gestational age in weeks (spared in FGR).',
+      es: 'Entre las 14 y 24 semanas, el DTC en milímetros equivale aproximadamente a la edad gestacional en semanas (poco afectado por RCIU).',
+    },
+  },
+  {
     id: 'fet-2-cisterna',
     group: 'fetal',
     trimester: 'second',
+    isMorphologic: true,
     category: {
-      pt: '2º Trimestre (Morfológico)',
-      en: '2nd Trimester (Anatomy)',
-      es: '2.º Trimestre (Morfológico)',
+      pt: 'Morfológico 2º Tri (SNC)',
+      en: '2nd Tri Morphology (CNS)',
+      es: 'Morfológico 2.º Tri (SNC)',
     },
     structure: { pt: 'Cisterna Magna', en: 'Cisterna Magna', es: 'Cisterna Magna' },
     normalRange: { pt: '2,0 a 10,0', en: '2.0 to 10.0', es: '2,0 a 10,0' },
@@ -399,10 +527,11 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     id: 'fet-2-prega',
     group: 'fetal',
     trimester: 'second',
+    isMorphologic: true,
     category: {
-      pt: '2º Trimestre (16–22s)',
-      en: '2nd Trimester (16–22w)',
-      es: '2.º Trimestre (16–22s)',
+      pt: 'Morfológico 2º Tri (16–22s)',
+      en: '2nd Tri Morphology (16–22w)',
+      es: 'Morfológico 2.º Tri (16–22s)',
     },
     structure: { pt: 'Prega Nucal', en: 'Nuchal Fold', es: 'Pliegue Nucal' },
     normalRange: { pt: '< 6,0', en: '< 6.0', es: '< 6,0' },
@@ -416,13 +545,73 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     },
   },
   {
+    id: 'fet-2-pelve-renal',
+    group: 'fetal',
+    trimester: 'second',
+    isMorphologic: true,
+    category: {
+      pt: 'Morfológico 2º Tri (Trato Urinário)',
+      en: '2nd Tri Morphology (Urinary Tract)',
+      es: 'Morfológico 2.º Tri (Tracto Urinario)',
+    },
+    structure: {
+      pt: 'Pelve Renal Fetal (Diâmetro Anteroposterior)',
+      en: 'Fetal Renal Pelvis (Anteroposterior Diameter)',
+      es: 'Pelvis Renal Fetal (Diámetro Anteroposterior)',
+    },
+    normalRange: {
+      pt: '< 4,0 no 2º tri (< 7,0 no 3º tri)',
+      en: '< 4.0 in 2nd tri (< 7.0 in 3rd tri)',
+      es: '< 4,0 en 2.º tri (< 7,0 en 3.er tri)',
+    },
+    unit: 'mm',
+    minVal: 0.5,
+    maxVal: 3.9,
+    clinicalNote: {
+      pt: 'Dilatação do trato urinário (UTD A1): 4 a < 7 mm entre 16–27 semanas (reavaliar com ~32 semanas).',
+      en: 'Urinary tract dilation (UTD A1): 4 to < 7 mm at 16–27 weeks (follow up around 32 weeks).',
+      es: 'Dilatación del tracto urinario (UTD A1): 4 a < 7 mm entre 16–27 semanas (control a las ~32 semanas).',
+    },
+  },
+  {
+    id: 'fet-2-uterinas',
+    group: 'fetal',
+    trimester: 'second',
+    isMorphologic: true,
+    category: {
+      pt: 'Morfológico 2º Tri (20–24s)',
+      en: '2nd Tri Morphology (20–24w)',
+      es: 'Morfológico 2.º Tri (20–24s)',
+    },
+    structure: {
+      pt: 'Doppler das Artérias Uterinas — IP Médio (2º Tri)',
+      en: 'Uterine Artery Doppler — Mean PI (2nd Tri)',
+      es: 'Doppler de Arterias Uterinas — IP Medio (2.º Tri)',
+    },
+    normalRange: {
+      pt: 'IP médio < 1,45 (p95 em 20–24 semanas)',
+      en: 'Mean PI < 1.45 (95th percentile at 20–24 weeks)',
+      es: 'IP medio < 1,45 (p95 en 20–24 semanas)',
+    },
+    unit: 'IP',
+    minVal: 0.5,
+    maxVal: 1.45,
+    calculatorType: 'fetal_uterine_pi',
+    clinicalNote: {
+      pt: 'IP médio > 1,45 e/ou incisura protodiastólica bilateral persistente indicam resistência uteroplacentária aumentada.',
+      en: 'Mean PI > 1.45 and/or persistent bilateral early diastolic notching indicates increased uteroplacental resistance.',
+      es: 'IP medio > 1,45 y/o escotadura protodiastólica bilateral persistente indican mayor resistencia uteroplacentaria.',
+    },
+  },
+  {
     id: 'fet-2-colo',
     group: 'fetal',
     trimester: 'second',
+    isMorphologic: true,
     category: {
-      pt: '2º Trimestre (18–24s)',
-      en: '2nd Trimester (18–24w)',
-      es: '2.º Trimestre (18–24s)',
+      pt: 'Morfológico 2º Tri (18–24s)',
+      en: '2nd Tri Morphology (18–24w)',
+      es: 'Morfológico 2.º Tri (18–24s)',
     },
     structure: {
       pt: 'Colo Uterino (Via Transvaginal)',
@@ -447,6 +636,7 @@ export const FETAL_MEASUREMENTS: ReferenceMeasurement[] = [
     id: 'fet-2-pfe',
     group: 'fetal',
     trimester: 'second',
+    isMorphologic: true,
     category: {
       pt: '2º Trimestre (16–27s)',
       en: '2nd Trimester (16–27w)',

@@ -6,6 +6,7 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
+  updatePassword,
   updateProfile,
 } from 'firebase/auth';
 import {
@@ -37,6 +38,7 @@ import {
   TrialCancelReason,
   TrialSaveOfferType,
 } from '../types/auth';
+import { ClinicStaffRole } from '../types/clinic';
 
 const PENDING_PROFILE_PREFIX = 'ultrai_med_pending_profile_v1_';
 const SESSION_CACHE_PREFIX = 'ultrai_med_session_cache_v1_';
@@ -48,11 +50,11 @@ const TRIAL_DAYS = 7;
 const PRO_MULTI_DEVICE_PILOT_EMAILS = new Set(['paollalira@outlook.com']);
 const CLINIC_ACCESS_EMAILS = new Set(['paollalira@outlook.com']);
 const PRO_TIMED_TRIAL_EXPIRY_MS: Record<string, number> = {
-  'mifacanha@hotmail.com': Date.parse('2026-12-14T15:30:00Z'),
+  'mifacanha@hotmail.com': Date.parse('2026-12-16T03:00:00Z'),
   'paollalira.tech@gmail.com': Date.parse('2026-12-14T15:30:00Z'),
 };
 
-export function isClinicAccessEmail(email?: string | null): boolean {
+function isClinicAccessEmail(email?: string | null): boolean {
   if (!email) return false;
   return CLINIC_ACCESS_EMAILS.has(email.trim().toLowerCase());
 }
@@ -86,7 +88,7 @@ export function isProMultiDevicePilotEmail(email?: string | null): boolean {
   return getProGrantInfo(email).active;
 }
 
-export function detectCurrentDeviceSlot(): DeviceSlot {
+function detectCurrentDeviceSlot(): DeviceSlot {
   if (typeof navigator === 'undefined') return 'desktop';
 
   const navWithUAData = navigator as Navigator & {
@@ -146,6 +148,20 @@ interface FirestoreUserProfileDoc {
   mobileSessionUpdatedAt?: Timestamp;
   activeDesktopSessionId?: string;
   desktopSessionUpdatedAt?: Timestamp;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+interface FirestoreClinicMembershipDoc {
+  uid: string;
+  clinicId: string;
+  ownerUid: string;
+  email: string;
+  name: string;
+  role: ClinicStaffRole;
+  crm: string;
+  active: boolean;
+  mustChangePassword: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -385,9 +401,21 @@ class AuthService {
       if (Date.now() - parsed.cachedAt > SESSION_CACHE_MAX_AGE_MS) {
         return null;
       }
+      const isOwner = isClinicAccessEmail(parsed.session.email);
+      const isStaff = Boolean(
+        !isOwner &&
+          parsed.session.clinicAccessEnabled &&
+          parsed.session.clinicId &&
+          parsed.session.clinicOwnerUid &&
+          (parsed.session.clinicRole === 'medico' || parsed.session.clinicRole === 'recepcao')
+      );
       return {
         ...parsed.session,
-        clinicAccessEnabled: isClinicAccessEmail(parsed.session.email),
+        clinicAccessEnabled: isOwner || isStaff,
+        isClinicOwner: isOwner,
+        clinicId: isOwner ? `clinic-${uid}` : isStaff ? parsed.session.clinicId : undefined,
+        clinicOwnerUid: isOwner ? uid : isStaff ? parsed.session.clinicOwnerUid : undefined,
+        clinicRole: isOwner ? 'gestor' : isStaff ? parsed.session.clinicRole : undefined,
       };
     } catch {
       return null;
@@ -794,8 +822,65 @@ class AuthService {
       planTier,
       multiDeviceSyncEnabled,
       clinicAccessEnabled: isClinicAccessEmail(account.email),
+      isClinicOwner: isClinicAccessEmail(account.email),
+      clinicId: isClinicAccessEmail(account.email) ? `clinic-${account.id}` : undefined,
+      clinicOwnerUid: isClinicAccessEmail(account.email) ? account.id : undefined,
+      clinicRole: isClinicAccessEmail(account.email) ? 'gestor' : undefined,
+      mustChangePassword: false,
       deviceSlot: detectCurrentDeviceSlot(),
     };
+  }
+
+  private buildClinicStaffSession(
+    uid: string,
+    fallbackEmail: string | null | undefined,
+    membership: FirestoreClinicMembershipDoc
+  ): AuthSession {
+    const role: ClinicStaffRole = membership.role === 'recepcao' ? 'recepcao' : 'medico';
+    return {
+      accountId: uid,
+      name: (membership.name || '').trim() || 'Profissional',
+      crm: role === 'medico' ? (membership.crm || '').trim().toUpperCase() : '',
+      isStudent: false,
+      email: (membership.email || fallbackEmail || '').trim().toLowerCase(),
+      subscriptionStatus: 'active',
+      daysRemaining: 30,
+      planTier: 'pro',
+      multiDeviceSyncEnabled: false,
+      clinicAccessEnabled: true,
+      clinicId: membership.clinicId,
+      clinicOwnerUid: membership.ownerUid,
+      clinicRole: role,
+      isClinicOwner: false,
+      mustChangePassword: Boolean(membership.mustChangePassword),
+      deviceSlot: detectCurrentDeviceSlot(),
+    };
+  }
+
+  private async readClinicMembership(uid: string): Promise<FirestoreClinicMembershipDoc | null> {
+    const membershipRef = doc(db, 'clinic_memberships', uid);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const snap = await getDocFromServer(membershipRef);
+        if (!snap.exists()) return null;
+        return snap.data() as FirestoreClinicMembershipDoc;
+      } catch (error) {
+        if (this.isTransientError(error) && attempt === 1) {
+          try {
+            const cachedSnap = await getDoc(membershipRef);
+            if (!cachedSnap.exists()) return null;
+            return cachedSnap.data() as FirestoreClinicMembershipDoc;
+          } catch {
+            return null;
+          }
+        }
+        if (!this.isTransientError(error)) {
+          return null;
+        }
+        await this.delay(350);
+      }
+    }
+    return null;
   }
 
   private mapDocToAccount(uid: string, data: FirestoreUserProfileDoc): PhysicianAccount {
@@ -1353,6 +1438,35 @@ class AuthService {
     lang: AppLanguage,
     forceBillingRefresh = false
   ): Promise<AuthBootstrapState> {
+    // Check if this Firebase user is a clinic staff member provisioned by the clinic owner (Gestor)
+    if (!isClinicAccessEmail(user.email)) {
+      const membership = await this.readClinicMembership(user.uid);
+      if (membership) {
+        this.pendingSessionClaim = false;
+        if (!membership.active) {
+          const disabledNotice = tr(
+            lang,
+            'Seu acesso à clínica está desativado. Procure o gestor da clínica para reativar.',
+            'Your clinic access has been disabled. Please contact the clinic manager.',
+            'Su acceso a la clínica está desactivado. Contacte al gestor de la clínica.'
+          );
+          this.clearCachedSession(user.uid);
+          this.clearLocalSessionId(user.uid);
+          this.pendingSignedOutNotice = disabledNotice;
+          await signOut(auth).catch(() => undefined);
+          return { status: 'signed_out', notice: disabledNotice };
+        }
+
+        this.requestDurableStorage();
+        const staffSession = this.buildClinicStaffSession(user.uid, user.email, membership);
+        this.saveCachedSession(user.uid, staffSession);
+        return {
+          status: 'authenticated',
+          session: staffSession,
+        };
+      }
+    }
+
     const verified = await this.ensureFreshVerifiedToken(user);
     if (!verified) {
       this.pendingSessionClaim = false;
@@ -1815,6 +1929,84 @@ class AuthService {
 
     this.ensureSessionWatcher = attachSingleSessionWatcher;
 
+    const attachClinicStaffWatcher = (uid: string) => {
+      if (disposed || watchedUid === `staff:${uid}`) return;
+      cleanupSessionWatcher();
+      watchedUid = `staff:${uid}`;
+
+      const membershipRef = doc(db, 'clinic_memberships', uid);
+      const kickOutStaff = (notice: string) => {
+        if (disposed || isForcingSignOut) return;
+        isForcingSignOut = true;
+        cleanupSessionWatcher();
+        this.clearCachedSession(uid);
+        this.clearLocalSessionId(uid);
+        this.pendingSignedOutNotice = notice;
+        void signOut(auth)
+          .catch(() => undefined)
+          .finally(() => {
+            isForcingSignOut = false;
+            if (!disposed) {
+              onStateChange({ status: 'signed_out', notice });
+            }
+          });
+      };
+
+      unsubscribeSessionWatch = onSnapshot(
+        membershipRef,
+        (snapshot) => {
+          if (disposed || isForcingSignOut || snapshot.metadata.hasPendingWrites) return;
+          if (!snapshot.exists()) {
+            kickOutStaff(
+              tr(
+                lang,
+                'Seu acesso à clínica foi removido pelo gestor.',
+                'Your clinic access was removed by the manager.',
+                'Su acceso a la clínica fue eliminado por el gestor.'
+              )
+            );
+            return;
+          }
+          const data = snapshot.data() as FirestoreClinicMembershipDoc;
+          if (!data.active) {
+            kickOutStaff(
+              tr(
+                lang,
+                'Seu acesso à clínica foi pausado pelo gestor.',
+                'Your clinic access was paused by the manager.',
+                'Su acceso a la clínica fue pausado por el gestor.'
+              )
+            );
+            return;
+          }
+          const updatedSession = this.buildClinicStaffSession(
+            uid,
+            auth.currentUser?.email,
+            data
+          );
+          this.saveCachedSession(uid, updatedSession);
+          onStateChange({ status: 'authenticated', session: updatedSession });
+        },
+        () => {
+          // ignore transient network glitches; next snapshot or reload re-validates
+        }
+      );
+    };
+
+    const attachAppropriateWatcher = (uid: string, state: AuthBootstrapState) => {
+      if (
+        state.status === 'authenticated' &&
+        state.session.clinicAccessEnabled &&
+        !state.session.isClinicOwner
+      ) {
+        attachClinicStaffWatcher(uid);
+      } else if (state.status === 'authenticated' || state.status === 'expired') {
+        attachSingleSessionWatcher(uid);
+      } else {
+        cleanupSessionWatcher();
+      }
+    };
+
     const scheduleRevalidation = (uid: string) => {
       cleanupRetryListeners();
       const runRevalidate = async () => {
@@ -1823,11 +2015,7 @@ class AuthService {
         try {
           const fresh = await this.resolveSignedInUser(auth.currentUser, lang);
           if (!disposed) {
-            if (fresh.status === 'authenticated' || fresh.status === 'expired') {
-              attachSingleSessionWatcher(uid);
-            } else {
-              cleanupSessionWatcher();
-            }
+            attachAppropriateWatcher(uid, fresh);
             onStateChange(fresh);
           }
         } catch {
@@ -1859,11 +2047,7 @@ class AuthService {
       try {
         const state = await this.resolveSignedInUser(firebaseUser, lang);
         if (!disposed) {
-          if (state.status === 'authenticated' || state.status === 'expired') {
-            attachSingleSessionWatcher(firebaseUser.uid);
-          } else {
-            cleanupSessionWatcher();
-          }
+          attachAppropriateWatcher(firebaseUser.uid, state);
           onStateChange(state);
         }
       } catch (err) {
@@ -1885,9 +2069,17 @@ class AuthService {
         }
 
         const cachedSession = this.readCachedSession(firebaseUser.uid);
-        if (cachedSession && (firebaseUser.emailVerified || !this.isTransientError(err))) {
+        if (
+          cachedSession &&
+          (firebaseUser.emailVerified ||
+            (cachedSession.clinicAccessEnabled && !cachedSession.isClinicOwner) ||
+            !this.isTransientError(err))
+        ) {
           if (!disposed) {
-            attachSingleSessionWatcher(firebaseUser.uid);
+            attachAppropriateWatcher(firebaseUser.uid, {
+              status: 'authenticated',
+              session: cachedSession,
+            });
             onStateChange({ status: 'authenticated', session: cachedSession });
           }
           scheduleRevalidation(firebaseUser.uid);
@@ -1987,6 +2179,14 @@ class AuthService {
 
       if (state.status === 'authenticated') {
         return { ok: true, session: state.session };
+      }
+
+      if (state.status === 'signed_out' && state.notice) {
+        return {
+          ok: false,
+          reason: 'ACCESS_DISABLED',
+          message: state.notice,
+        };
       }
 
       return {
@@ -2316,6 +2516,84 @@ class AuthService {
         message: this.mapFirebaseAuthError(error, lang),
       };
     }
+  }
+
+  public async completeFirstLoginPasswordChange(
+    newPassword: string,
+    lang: AppLanguage = 'pt'
+  ): Promise<{ ok: true; session: AuthSession } | { ok: false; message: string }> {
+    const user = auth.currentUser;
+    if (!user) {
+      return {
+        ok: false,
+        message: tr(
+          lang,
+          'Sua sessão expirou. Entre novamente com sua senha provisória.',
+          'Your session expired. Please sign in again with your temporary password.',
+          'Su sesión expiró. Inicie sesión nuevamente con su contraseña temporal.'
+        ),
+      };
+    }
+
+    const cleanPassword = newPassword.trim();
+    if (cleanPassword.length < 6 || cleanPassword.length > 128) {
+      return {
+        ok: false,
+        message: tr(
+          lang,
+          'A nova senha deve ter entre 6 e 128 caracteres.',
+          'Your new password must be between 6 and 128 characters.',
+          'La nueva contraseña debe tener entre 6 y 128 caracteres.'
+        ),
+      };
+    }
+
+    try {
+      await updatePassword(user, cleanPassword);
+    } catch (error) {
+      const code = error instanceof FirebaseError ? error.code : '';
+      if (code === 'auth/requires-recent-login') {
+        return {
+          ok: false,
+          message: tr(
+            lang,
+            'Por segurança, saia e entre novamente com a senha provisória para definir sua nova senha.',
+            'For security, please sign out and sign in again with your temporary password to set a new password.',
+            'Por seguridad, cierre sesión e ingrese nuevamente con la contraseña temporal para definir una nueva contraseña.'
+          ),
+        };
+      }
+      return {
+        ok: false,
+        message: this.mapFirebaseAuthError(error, lang),
+      };
+    }
+
+    const path = `clinic_memberships/${user.uid}`;
+    const membershipRef = doc(db, 'clinic_memberships', user.uid);
+    try {
+      await updateDoc(membershipRef, {
+        mustChangePassword: false,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+
+    const freshState = await this.resolveSignedInUser(user, lang, true);
+    if (freshState.status === 'authenticated') {
+      return { ok: true, session: freshState.session };
+    }
+
+    return {
+      ok: false,
+      message: tr(
+        lang,
+        'Senha atualizada, mas não foi possível recarregar sua sessão. Faça login novamente.',
+        'Password updated, but we could not reload your session. Please sign in again.',
+        'Contraseña actualizada, pero no pudimos recargar su sesión. Inicie sesión nuevamente.'
+      ),
+    };
   }
 
   public async logout(): Promise<void> {

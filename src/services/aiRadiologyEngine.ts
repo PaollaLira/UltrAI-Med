@@ -8,6 +8,13 @@ import { StandardizedRadiologyReport } from '../types/report';
 import { AppLanguage } from '../i18n/translations';
 import { authService } from './authService';
 
+import {
+  getNormalReportTemplate,
+  isNormalOnlyFindingText,
+  mergePatchIntoNormalTemplate,
+  ReportTemplatePatch,
+} from '../data/normalReportTemplates';
+
 interface ExtractedMonitorFields {
   patientName?: string;
   patientCpf?: string;
@@ -18,6 +25,7 @@ interface ExtractedMonitorFields {
   transducer?: TransducerType;
   measurements?: Array<{ label?: string; value: string }>;
   imageFindings?: string;
+  reportPatch?: ReportTemplatePatch;
 }
 
 interface ExtractImageFieldsResult {
@@ -29,6 +37,11 @@ class AiRadiologyEngine {
   /**
    * Processa a análise do exame de ultrassonografia via Gemini no backend (/api/analyze-exam)
    * e retorna o laudo estruturado completo no padrão de 4 seções para imagem ou texto.
+   * No modo manual (texto):
+   * - Exames normais ("Sem achados significativos") são montados instantaneamente a partir
+   *   da máscara padrão (0 requisições de IA).
+   * - Exames com achados patológicos usam patchMode leve só de texto para aprimorar a escrita
+   *   médica apenas dos órgãos alterados e encaixar no padrão de normalidade.
    */
   public static async analyzeExam(
     exam: UltrasoundExam,
@@ -49,6 +62,40 @@ class AiRadiologyEngine {
           ? [options.imageDataUrl]
           : []
     ).filter((u): u is string => typeof u === 'string' && u.length > 0);
+
+    const effectiveManualText = (
+      options.customFindingText ??
+      exam.manualFindingText ??
+      ''
+    ).trim();
+    const hasViewerMeasurements = Boolean(
+      exam.viewerMeasurements && exam.viewerMeasurements.length > 0
+    );
+    const canUseManualTemplate =
+      options.inputMode === 'TEXT_FINDING' &&
+      normalizedImageUrls.length === 0 &&
+      Boolean(exam.specialty);
+
+    const baseNormalTemplate =
+      canUseManualTemplate && exam.specialty
+        ? getNormalReportTemplate(
+            exam.specialty,
+            exam.transducer || '',
+            lang,
+            exam.id
+          )
+        : null;
+
+    // 1. Normal manual exam with no measurements -> instant normal mask (0 AI requests)
+    if (
+      baseNormalTemplate &&
+      !hasViewerMeasurements &&
+      isNormalOnlyFindingText(effectiveManualText)
+    ) {
+      return baseNormalTemplate;
+    }
+
+    const useTemplatePatchMode = Boolean(baseNormalTemplate);
 
     const token = await authService.getIdToken();
     if (!token) {
@@ -88,6 +135,12 @@ class AiRadiologyEngine {
             imageDataUrls: normalizedImageUrls.length > 0 ? normalizedImageUrls : undefined,
             customFindingText: options.customFindingText,
             language: lang,
+            ...(useTemplatePatchMode && baseNormalTemplate
+              ? {
+                  patchMode: true,
+                  templateRegions: baseNormalTemplate.findings.map((f) => f.region),
+                }
+              : {}),
           }),
         });
       } catch (err: unknown) {
@@ -119,7 +172,12 @@ class AiRadiologyEngine {
       break;
     }
 
-    let data: { report?: StandardizedRadiologyReport; error?: string; code?: string } = {};
+    let data: {
+      report?: StandardizedRadiologyReport;
+      reportPatch?: ReportTemplatePatch;
+      error?: string;
+      code?: string;
+    } = {};
     try {
       data = rawBody ? JSON.parse(rawBody) : {};
     } catch {
@@ -130,7 +188,7 @@ class AiRadiologyEngine {
       void authService.handleRemoteSessionReplaced(lang);
     }
 
-    if (!response.ok || !data.report) {
+    if (!response.ok || (!data.report && !data.reportPatch)) {
       throw new Error(
         data.error ||
           (response.status === 429
@@ -153,7 +211,15 @@ class AiRadiologyEngine {
       );
     }
 
-    const r = data.report;
+    if (data.reportPatch && baseNormalTemplate) {
+      return mergePatchIntoNormalTemplate(
+        baseNormalTemplate,
+        data.reportPatch,
+        exam.viewerMeasurements
+      );
+    }
+
+    const r = data.report!;
     const now = new Date().toISOString();
 
     const report: StandardizedRadiologyReport = {

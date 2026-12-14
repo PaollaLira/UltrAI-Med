@@ -15,12 +15,14 @@ import {
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
 import {
+  CLINIC_PLAN_PRESETS,
   ClinicAppointment,
   ClinicAppointmentStatus,
   ClinicChatChannel,
   ClinicChatMessage,
   ClinicDoctor,
   ClinicPayoutStatus,
+  ClinicPlanTier,
   ClinicProfile,
   ClinicQuote,
   ClinicQuoteItem,
@@ -169,6 +171,21 @@ function mapDocToClinicProfile(data: Record<string, unknown>): ClinicProfile {
       ? sanitizeExamPrices(data.examPrices as Record<string, number>)
       : {};
 
+  const clinicPlan: ClinicPlanTier =
+    data.clinicPlan === 'solo' || data.clinicPlan === 'equipe' || data.clinicPlan === 'custom'
+      ? data.clinicPlan
+      : 'equipe';
+  const preset =
+    clinicPlan === 'solo' ? CLINIC_PLAN_PRESETS.solo : CLINIC_PLAN_PRESETS.equipe;
+  const maxDoctors =
+    typeof data.maxDoctors === 'number' && Number.isFinite(data.maxDoctors)
+      ? Math.max(1, Math.min(25, Math.round(data.maxDoctors)))
+      : preset.maxDoctors;
+  const maxReceptionists =
+    typeof data.maxReceptionists === 'number' && Number.isFinite(data.maxReceptionists)
+      ? Math.max(1, Math.min(10, Math.round(data.maxReceptionists)))
+      : preset.maxReceptionists;
+
   return {
     clinicId: String(data.clinicId || ''),
     ownerUid: String(data.ownerUid || ''),
@@ -182,6 +199,9 @@ function mapDocToClinicProfile(data: Record<string, unknown>): ClinicProfile {
     examPrices: rawExamPrices,
     localArchiveFolderName:
       typeof data.localArchiveFolderName === 'string' ? data.localArchiveFolderName : '',
+    clinicPlan,
+    maxDoctors,
+    maxReceptionists,
     createdAt: timestampToIso(data.createdAt),
     updatedAt: timestampToIso(data.updatedAt),
   };
@@ -380,6 +400,9 @@ class ClinicService {
       rooms: initialRooms,
       doctors: initialDoctors,
       examPrices: {},
+      clinicPlan: 'equipe' as ClinicPlanTier,
+      maxDoctors: CLINIC_PLAN_PRESETS.equipe.maxDoctors,
+      maxReceptionists: CLINIC_PLAN_PRESETS.equipe.maxReceptionists,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -401,6 +424,9 @@ class ClinicService {
       rooms: initialRooms,
       doctors: initialDoctors,
       examPrices: {},
+      clinicPlan: 'equipe',
+      maxDoctors: CLINIC_PLAN_PRESETS.equipe.maxDoctors,
+      maxReceptionists: CLINIC_PLAN_PRESETS.equipe.maxReceptionists,
     };
   }
 
@@ -499,6 +525,35 @@ class ClinicService {
     }
     try {
       await updateDoc(clinicRef, payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  public async saveClinicPlanConfig(
+    clinicId: string,
+    tier: ClinicPlanTier,
+    customLimits?: { maxDoctors?: number; maxReceptionists?: number }
+  ): Promise<void> {
+    const path = `clinics/${clinicId}`;
+    const clinicRef = doc(db, 'clinics', clinicId);
+    const preset = tier === 'solo' ? CLINIC_PLAN_PRESETS.solo : CLINIC_PLAN_PRESETS.equipe;
+    const maxDoctors =
+      tier === 'custom'
+        ? Math.max(1, Math.min(25, Math.round(customLimits?.maxDoctors || 5)))
+        : preset.maxDoctors;
+    const maxReceptionists =
+      tier === 'custom'
+        ? Math.max(1, Math.min(10, Math.round(customLimits?.maxReceptionists || 3)))
+        : preset.maxReceptionists;
+
+    try {
+      await updateDoc(clinicRef, {
+        clinicPlan: tier,
+        maxDoctors,
+        maxReceptionists,
+        updatedAt: serverTimestamp(),
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
     }

@@ -2,7 +2,7 @@ import { ClinicAppointment, ClinicProfile } from '../types/clinic';
 
 export type LocalFolderStatus = 'unsupported' | 'disconnected' | 'needs_permission' | 'ready';
 
-export interface LocalFolderState {
+interface LocalFolderState {
   supported: boolean;
   status: LocalFolderStatus;
   folderName: string | null;
@@ -393,7 +393,7 @@ class LocalClinicArchiveService {
     return found.sort((a, b) => b.lastModified - a.lastModified);
   }
 
-  public async readPdfFileFromFolder(relativePath: string): Promise<File | null> {
+  private async readPdfFileFromFolder(relativePath: string): Promise<File | null> {
     const rootDir = await this.ensureWritableDir();
     const segments = relativePath
       .split('/')

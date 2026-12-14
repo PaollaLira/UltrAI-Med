@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { UltrasoundSpecialty, TransducerType } from '../../types/ultrasound';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { AppLanguage } from '../../i18n/translations';
@@ -56,7 +56,9 @@ const DEFAULT_TRANSDUCER_BY_SPECIALTY: Record<UltrasoundSpecialty, TransducerTyp
   POCUS_FAST: 'SECTOR',
   PELVIC_GYN: 'ENDOCAVITARY',
   OBSTETRIC_INITIAL: 'ENDOCAVITARY',
+  OBSTETRIC_MORPH_1ST: 'CONVEX',
   OBSTETRIC_SECOND_TRIMESTER: 'CONVEX',
+  OBSTETRIC_MORPH_2ND: 'CONVEX',
   OBSTETRIC_THIRD_TRIMESTER: 'CONVEX',
   CERVICOMETRY: 'ENDOCAVITARY',
   VASCULAR_DOPPLER: 'LINEAR',
@@ -116,9 +118,17 @@ const QUICK_PHRASES: Record<AppLanguage, Partial<Record<UltrasoundSpecialty, str
       'Saco gestacional tópico normoinserido, contendo vesícula vitelínica preservada e embrião único vivo com CCN de 18 mm (8s2d) e FCF de 162 bpm. Ausência de hematomas subcoriônicos.',
       'Feto único vivo com CCN de 58 mm (12s2d), translucência nucal medindo 1,4 mm, osso nasal presente e FCF de 156 bpm.',
     ],
+    OBSTETRIC_MORPH_1ST: [
+      'Morfológico 1º trimestre: feto único vivo, CCN 62 mm (12s4d), FCF 158 bpm. Translucência nucal 1,5 mm (< p95), osso nasal presente, ducto venoso com onda A positiva e ausência de regurgitação tricúspide. Calota craniana, plexos coroides, estômago, parede abdominal, bexiga e 4 membros íntegros. IP médio das artérias uterinas 1,65.',
+      'Morfológico 1º trimestre: feto único vivo, CCN 66 mm (12s6d), FCF 160 bpm, translucência nucal aumentada medindo 3,6 mm (> p99), osso nasal hipoplásico/ausente e onda A reversa no ducto venoso.',
+    ],
     OBSTETRIC_SECOND_TRIMESTER: [
       'Gestação única tópica em situação longitudinal. Biometria fetal compatível com 21 semanas e 4 dias, peso fetal estimado de 435 g, placenta corporal anterior grau I e ILA normal.',
-      'Avaliação morfológica do 2º trimestre sem malformações estruturais detectáveis; anatomia intracraniana, cardíaca (4 câmaras), abdominal e de membros preservada.',
+      'Avaliação obstétrica de 2º trimestre sem intercorrências, biometria concordante com idade gestacional, placenta normoinserida e líquido amniótico normal.',
+    ],
+    OBSTETRIC_MORPH_2ND: [
+      'Morfológico 2º trimestre (22s1d): biometria proporcional (PFE 485 g). SNC sem alterações (CSP presente, átrio ventricular 6,2 mm, cerebelo 22 mm, cisterna magna 5,1 mm, prega nucal 3,8 mm). Face e lábio superior íntegros, osso nasal presente. Coração com situs solitus, 4 câmaras simétricas, vias de saída e 3VT normais, FCF 148 bpm. Estômago, rins (pelves < 4 mm), bexiga (2 artérias umbilicais), coluna e membros preservados. Placenta anterior grau I, ILA normal, IP médio art. uterinas 0,92.',
+      'Morfológico 2º trimestre (21s4d): pielectasia renal bilateral leve (pelves renais medindo 4,8 mm à direita e 4,5 mm à esquerda) sem dilatação calicinal ou ureteral. Demais segmentos anatômicos fetais, coração (4 câmaras e vias de saída), SNC, face, coluna e extremidades sem alterações.',
     ],
     OBSTETRIC_THIRD_TRIMESTER: [
       'Feto único vivo em apresentação cefálica, biometria compatível com 34 semanas, peso fetal estimado de 2.350 g, placenta fúndico-posterior grau II, maior bolsão vertical de 4,8 cm e Dopplerfluxometria umbilical/ACM normal.',
@@ -227,9 +237,14 @@ const QUICK_PHRASES: Record<AppLanguage, Partial<Record<UltrasoundSpecialty, str
       'Single live intrauterine embryo with CRL 18 mm (8w2d), yolk sac intact, FHR 162 bpm. No subchorionic hematoma.',
       'Single live fetus with CRL 58 mm (12w2d), nuchal translucency 1.4 mm, nasal bone present, FHR 156 bpm.',
     ],
+    OBSTETRIC_MORPH_1ST: [
+      '1st trimester morphology: single live fetus, CRL 62 mm (12w4d), FHR 158 bpm. NT 1.5 mm (< 95th percentile), nasal bone present, ductus venosus positive a-wave, no tricuspid regurgitation. Normal cranium, choroid plexuses, stomach, abdominal wall, bladder, and four limbs. Mean uterine artery PI 1.65.',
+    ],
     OBSTETRIC_SECOND_TRIMESTER: [
       'Single live intrauterine fetus in longitudinal lie; biometry consistent with 21w4d, EFW 435 g, anterior grade I placenta, normal amniotic fluid.',
-      'Second-trimester anatomical survey without detectable structural anomalies; normal intracranial, four-chamber cardiac, abdominal, and extremity views.',
+    ],
+    OBSTETRIC_MORPH_2ND: [
+      '2nd trimester morphology (22w1d): normal biometry (EFW 485 g). Normal CNS (CSP present, lateral ventricle 6.2 mm, TCD 22 mm, cisterna magna 5.1 mm, nuchal fold 3.8 mm), intact upper lip/profile, normal 4-chamber heart, outflow tracts, and 3VT view (FHR 148 bpm), normal stomach, kidneys (pelvis < 4 mm), 3-vessel cord, spine, and extremities. Mean UtA PI 0.92.',
     ],
     OBSTETRIC_THIRD_TRIMESTER: [
       'Single live fetus in cephalic presentation, biometry consistent with 34 weeks, EFW 2,350 g, posterior grade II placenta, SDP 4.8 cm, normal umbilical/MCA Doppler.',
@@ -302,9 +317,14 @@ const QUICK_PHRASES: Record<AppLanguage, Partial<Record<UltrasoundSpecialty, str
       'Saco gestacional normoinserto con vesícula vitelina conservada y embrión único vivo con LCC de 18 mm (8s2d) y FCF de 162 lpm. Sin hematomas subcoriónicos.',
       'Feto único vivo con LCC de 58 mm (12s2d), translucencia nucal de 1,4 mm, hueso nasal presente y FCF de 156 lpm.',
     ],
+    OBSTETRIC_MORPH_1ST: [
+      'Morfológico 1.er trimestre: feto único vivo, LCC 62 mm (12s4d), FCF 158 lpm. TN 1,5 mm (< p95), hueso nasal presente, ducto venoso con onda A positiva y sin regurgitación tricuspídea. Anatomía temprana conservada. IP medio de arterias uterinas 1,65.',
+    ],
     OBSTETRIC_SECOND_TRIMESTER: [
       'Gestación única con biometría acorde a 21s4d, peso fetal estimado de 435 g, placenta anterior grado I y líquido amniótico normal.',
-      'Ecografía morfológica del segundo trimestre sin malformaciones estructurales detectables.',
+    ],
+    OBSTETRIC_MORPH_2ND: [
+      'Morfológico 2.º trimestre (22s1d): biometría proporcional (PFE 485 g). SNC normal (CSP, atrio ventricular 6,2 mm, cerebelo 22 mm, cisterna magna 5,1 mm, pliegue nucal 3,8 mm), cara/labio íntegros, corazón 4 cámaras, tractos de salida y 3VT normales, abdomen, riñones (pelvis < 4 mm), columna y extremidades sin alteraciones. IP medio uterinas 0,92.',
     ],
     OBSTETRIC_THIRD_TRIMESTER: [
       'Feto único vivo en presentación cefálica, biometría acorde a 34 semanas, PFE de 2.350 g, placenta posterior grado II, bolsillo máximo vertical de 4,8 cm y Doppler normal.',
@@ -359,6 +379,8 @@ const OBSTETRIC_SPECIALTIES: UltrasoundSpecialty[] = [
   'OBSTETRIC_INITIAL',
   'OBSTETRIC_SECOND_TRIMESTER',
   'OBSTETRIC_THIRD_TRIMESTER',
+  'OBSTETRIC_MORPH_1ST',
+  'OBSTETRIC_MORPH_2ND',
   'CERVICOMETRY',
 ];
 
@@ -418,6 +440,15 @@ export const FindingInputArea: React.FC<FindingInputAreaProps> = ({
 }) => {
   const { lang, t } = useLanguage();
   const photoUploadRef = useRef<HTMLInputElement>(null);
+  const findingsTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = findingsTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(88, el.scrollHeight)}px`;
+  }, [textFinding]);
+
   const remainingPhotoSlots = Math.max(0, maxImages - capturedImages.length);
   const canAddMorePhotos = remainingPhotoSlots > 0;
 
@@ -1052,11 +1083,12 @@ export const FindingInputArea: React.FC<FindingInputAreaProps> = ({
             : t.findingInput.textLabelModeImage}
         </label>
         <textarea
+          ref={findingsTextareaRef}
           rows={3}
           value={textFinding}
           onChange={(e) => onChangeTextFinding(e.target.value)}
           placeholder={t.findingInput.placeholder}
-          className="w-full text-xs sm:text-sm p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 leading-relaxed font-sans"
+          className="w-full min-h-[88px] overflow-hidden resize-none text-xs sm:text-sm p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 leading-relaxed font-sans"
         />
       </div>
 

@@ -48,6 +48,8 @@ interface ClinicFinanceViewProps {
     doctors?: ClinicDoctor[];
     examPrices?: Record<string, number>;
   }) => Promise<void>;
+  lockedDoctorName?: string;
+  lockedDoctorCrm?: string;
 }
 
 type PeriodFilter = 'this_month' | 'last_month' | 'last_30' | 'all';
@@ -60,6 +62,8 @@ const PRICE_TABLE_SPECIALTIES: UltrasoundSpecialty[] = [
   'OBSTETRIC_INITIAL',
   'OBSTETRIC_SECOND_TRIMESTER',
   'OBSTETRIC_THIRD_TRIMESTER',
+  'OBSTETRIC_MORPH_1ST',
+  'OBSTETRIC_MORPH_2ND',
   'CERVICOMETRY',
   'THYROID',
   'CERVICAL',
@@ -111,17 +115,33 @@ export const ClinicFinanceView: React.FC<ClinicFinanceViewProps> = ({
   onUpdateAppointmentFinance,
   onSettleDoctorPayouts,
   onSaveFinanceConfig,
+  lockedDoctorName,
+  lockedDoctorCrm,
 }) => {
   const { t } = useLanguage();
   const isManager = activeRole === 'gestor';
   const doctors = clinicProfile?.doctors || [];
+  const isLockedToDoctor = !isManager && Boolean((lockedDoctorName || '').trim() || (lockedDoctorCrm || '').trim());
+  const lockedDoctorKey = useMemo(
+    () =>
+      isLockedToDoctor
+        ? normalizeDoctorKey(lockedDoctorName || '', lockedDoctorCrm || '')
+        : null,
+    [isLockedToDoctor, lockedDoctorName, lockedDoctorCrm]
+  );
 
   const [subTab, setSubTab] = useState<'overview' | 'config'>('overview');
   const [period, setPeriod] = useState<PeriodFilter>('this_month');
   const [statusFilter, setStatusFilter] = useState<PayoutStatusFilter>('ALL');
   const [onlyCompletedExams, setOnlyCompletedExams] = useState(true);
   const [selectedDoctorKey, setSelectedDoctorKey] = useState<string>(() =>
-    isManager ? 'ALL' : doctors[0] ? normalizeDoctorKey(doctors[0].name, doctors[0].crm) : 'ALL'
+    isManager
+      ? 'ALL'
+      : lockedDoctorKey
+        ? lockedDoctorKey
+        : doctors[0]
+          ? normalizeDoctorKey(doctors[0].name, doctors[0].crm)
+          : 'ALL'
   );
 
   // Inline editing state for manager
@@ -162,6 +182,9 @@ export const ClinicFinanceView: React.FC<ClinicFinanceViewProps> = ({
   useEffect(() => {
     if (isManager) {
       setSelectedDoctorKey('ALL');
+    } else if (lockedDoctorKey) {
+      setSelectedDoctorKey(lockedDoctorKey);
+      setSubTab('overview');
     } else if (doctors.length > 0) {
       const firstKey = normalizeDoctorKey(doctors[0].name, doctors[0].crm);
       setSelectedDoctorKey((prev) =>
@@ -171,7 +194,7 @@ export const ClinicFinanceView: React.FC<ClinicFinanceViewProps> = ({
       );
       setSubTab('overview');
     }
-  }, [isManager, doctors.length]);
+  }, [isManager, lockedDoctorKey, doctors.length]);
 
   const findDoctorForAppointment = (apt: ClinicAppointment): ClinicDoctor | undefined => {
     return doctors.find(
@@ -231,12 +254,25 @@ export const ClinicFinanceView: React.FC<ClinicFinanceViewProps> = ({
   }, [appointments, onlyCompletedExams, period, clinicProfile, doctors]);
 
   const visibleEntries = useMemo(() => {
+    const cleanLockedCrm = (lockedDoctorCrm || '').trim().toUpperCase();
+    const cleanLockedName = (lockedDoctorName || '').trim().toLowerCase();
+
     return enrichedEntries.filter((entry) => {
-      if (selectedDoctorKey !== 'ALL' && entry.docKey !== selectedDoctorKey) return false;
+      if (isLockedToDoctor && lockedDoctorKey) {
+        const entryCrm = (entry.doctorCrm || '').trim().toUpperCase();
+        const entryName = (entry.doctorLabel || '').trim().toLowerCase();
+        const matches =
+          entry.docKey === lockedDoctorKey ||
+          (cleanLockedCrm !== '' && entryCrm === cleanLockedCrm) ||
+          (cleanLockedName !== '' && entryName === cleanLockedName);
+        if (!matches) return false;
+      } else if (selectedDoctorKey !== 'ALL' && entry.docKey !== selectedDoctorKey) {
+        return false;
+      }
       if (statusFilter !== 'ALL' && entry.payoutStatus !== statusFilter) return false;
       return true;
     });
-  }, [enrichedEntries, selectedDoctorKey, statusFilter]);
+  }, [enrichedEntries, selectedDoctorKey, statusFilter, isLockedToDoctor, lockedDoctorKey, lockedDoctorCrm, lockedDoctorName]);
 
   // Per-doctor rollup (for Manager table)
   const doctorRollups = useMemo(() => {
@@ -333,8 +369,20 @@ export const ClinicFinanceView: React.FC<ClinicFinanceViewProps> = ({
 
   const activeDoctorForMedicoView = useMemo(() => {
     if (isManager) return null;
+    if (isLockedToDoctor) {
+      const cleanLockedCrm = (lockedDoctorCrm || '').trim().toUpperCase();
+      const cleanLockedName = (lockedDoctorName || '').trim().toLowerCase();
+      return (
+        doctors.find(
+          (d) =>
+            normalizeDoctorKey(d.name, d.crm) === lockedDoctorKey ||
+            (cleanLockedCrm !== '' && (d.crm || '').trim().toUpperCase() === cleanLockedCrm) ||
+            (cleanLockedName !== '' && (d.name || '').trim().toLowerCase() === cleanLockedName)
+        ) || null
+      );
+    }
     return doctors.find((d) => normalizeDoctorKey(d.name, d.crm) === selectedDoctorKey) || doctors[0] || null;
-  }, [isManager, doctors, selectedDoctorKey]);
+  }, [isManager, isLockedToDoctor, lockedDoctorKey, lockedDoctorCrm, lockedDoctorName, doctors, selectedDoctorKey]);
 
   const startEditingEntry = (entry: (typeof enrichedEntries)[number]) => {
     setEditingAptId(entry.apt.appointmentId);
@@ -613,6 +661,16 @@ export const ClinicFinanceView: React.FC<ClinicFinanceViewProps> = ({
                     </option>
                   ))}
                 </select>
+              ) : isLockedToDoctor ? (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-medium">
+                  <Stethoscope className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400" />
+                  <span>
+                    {lockedDoctorName || activeDoctorForMedicoView?.name || 'Médico'}
+                    {lockedDoctorCrm || activeDoctorForMedicoView?.crm
+                      ? ` (${lockedDoctorCrm || activeDoctorForMedicoView?.crm})`
+                      : ''}
+                  </span>
+                </div>
               ) : (
                 doctors.length > 0 && (
                   <select

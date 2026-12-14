@@ -36,8 +36,10 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 }) => {
   const { lang, toggleLang, t } = useLanguage();
 
+  const isClinicStaff = Boolean(session?.clinicAccessEnabled && !session?.isClinicOwner);
+
   const renderSubscriptionButton = () =>
-    session && onOpenSubscription ? (
+    session && onOpenSubscription && !isClinicStaff ? (
       <button
         onClick={onOpenSubscription}
         className={`px-2 py-1 h-8 md:h-auto md:py-1.5 rounded-md text-[11px] font-semibold border transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${

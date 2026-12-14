@@ -8,7 +8,9 @@ export type UltrasoundSpecialty =
   | 'POCUS_FAST'                  // POCUS / E-FAST Trauma
   | 'PELVIC_GYN'                  // Pélvico / Ginecológico
   | 'OBSTETRIC_INITIAL'           // Obstétrico Inicial (1º Trimestre)
+  | 'OBSTETRIC_MORPH_1ST'         // Morfológico 1º Trimestre (11–14 semanas)
   | 'OBSTETRIC_SECOND_TRIMESTER'  // Obstétrico Segundo Trimestre
+  | 'OBSTETRIC_MORPH_2ND'         // Morfológico 2º Trimestre (20–24 semanas)
   | 'OBSTETRIC_THIRD_TRIMESTER'   // Obstétrico Terceiro Trimestre
   | 'CERVICOMETRY'                // Cervicometria (Medida do Colo Uterino)
   | 'VASCULAR_DOPPLER'            // Doppler Vascular

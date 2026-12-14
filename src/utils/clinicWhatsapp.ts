@@ -7,7 +7,7 @@ function formatIsoToBr(iso: string): string {
   return `${d}/${m}/${y}`;
 }
 
-export function getExamPrepInstruction(specialty: UltrasoundSpecialty | ''): string {
+function getExamPrepInstruction(specialty: UltrasoundSpecialty | ''): string {
   switch (specialty) {
     case 'ABDOMEN':
       return 'Preparo: jejum de 6 a 8 horas (pode tomar pequenos goles de água se precisar de medicação).';
@@ -20,7 +20,7 @@ export function getExamPrepInstruction(specialty: UltrasoundSpecialty | ''): str
   }
 }
 
-export function normalizeBrazilianWhatsAppDigits(rawPhone?: string): string | null {
+function normalizeBrazilianWhatsAppDigits(rawPhone?: string): string | null {
   if (!rawPhone) return null;
   const digits = rawPhone.replace(/\D/g, '');
   if (digits.length < 10) return null;

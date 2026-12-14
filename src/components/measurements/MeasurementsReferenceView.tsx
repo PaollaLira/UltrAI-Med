@@ -43,7 +43,7 @@ export const MeasurementsReferenceView: React.FC<MeasurementsReferenceViewProps>
     lang === 'en' ? en : lang === 'es' ? es : pt;
 
   const [selectedGroup, setSelectedGroup] = useState<ReferenceGroup>(initialGroup);
-  const [selectedTrimester, setSelectedTrimester] = useState<FetalTrimester | 'all'>('first');
+  const [selectedTrimester, setSelectedTrimester] = useState<FetalTrimester | 'morphologic' | 'all'>('first');
   const [selectedAgeBand, setSelectedAgeBand] = useState<PediatricAgeBandId>('child4to6y');
   const [selectedPedOrgan, setSelectedPedOrgan] = useState<string>('all');
   const [selectedAdultCat, setSelectedAdultCat] = useState<string>('all');
@@ -175,7 +175,13 @@ export const MeasurementsReferenceView: React.FC<MeasurementsReferenceViewProps>
                       ? tr('Calcular ILA (4 quadrantes)', 'Calculate AFI (4 quadrants)', 'Calcular ILA (4 cuadrantes)')
                       : item.calculatorType === 'fetal_cpr'
                         ? tr('Calcular RCP (ACM / AU)', 'Calculate CPR (MCA / UA)', 'Calcular RCP (ACM / AU)')
-                        : item.calculatorType === 'kidney'
+                        : item.calculatorType === 'fetal_nt'
+                          ? tr('Calcular TN por CCN (p50/p95 FMF)', 'Calculate NT by CRL (FMF p50/p95)', 'Calcular TN por LCC (p50/p95 FMF)')
+                          : item.calculatorType === 'fetal_uterine_pi'
+                            ? tr('Calcular IP médio uterinas', 'Calculate mean uterine PI', 'Calcular IP medio uterinas')
+                            : item.calculatorType === 'fetal_morph_ratios'
+                              ? tr('Calcular índices morfológicos (IC, CC/CA, CF/CA, DTC)', 'Calculate morphological indices (CI, HC/AC, FL/AC, TCD)', 'Calcular índices morfológicos (IC, CC/CA, LF/CA, DTC)')
+                              : item.calculatorType === 'kidney'
                           ? tr('Calcular volume renal (D / E)', 'Calculate renal volume (R / L)', 'Calcular volumen renal (D / I)')
                           : item.calculatorType === 'liver'
                             ? tr('Avaliar lobos direito & esquerdo', 'Evaluate right & left lobes', 'Evaluar lóbulos derecho & izquierdo')
@@ -315,7 +321,11 @@ export const MeasurementsReferenceView: React.FC<MeasurementsReferenceViewProps>
 
   const filteredFetal = FETAL_MEASUREMENTS.filter((m) => {
     const matchesTrimester =
-      selectedTrimester === 'all' || m.trimester === selectedTrimester;
+      selectedTrimester === 'all'
+        ? true
+        : selectedTrimester === 'morphologic'
+          ? Boolean(m.isMorphologic)
+          : m.trimester === selectedTrimester;
     const matchesQuery =
       !query ||
       m.structure[lang].toLowerCase().includes(query) ||
@@ -473,6 +483,7 @@ export const MeasurementsReferenceView: React.FC<MeasurementsReferenceViewProps>
                 { id: 'first', pt: '1º Trimestre', en: '1st Trimester', es: '1.er Trimestre' },
                 { id: 'second', pt: '2º Trimestre', en: '2nd Trimester', es: '2.º Trimestre' },
                 { id: 'third', pt: '3º Trimestre', en: '3rd Trimester', es: '3.er Trimestre' },
+                { id: 'morphologic', pt: 'Morfológico', en: 'Morphology', es: 'Morfológico' },
                 { id: 'all', pt: 'Todos os Trimestres', en: 'All Trimesters', es: 'Todos los Trimestres' },
               ] as const
             ).map((tab) => (

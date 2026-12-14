@@ -153,7 +153,7 @@ function buildStripeCheckoutMessages(params: {
 
 const PRO_MULTI_DEVICE_PILOT_EMAILS = new Set(["paollalira@outlook.com"]);
 const PRO_TIMED_TRIAL_EXPIRY_MS: Record<string, number> = {
-  "mifacanha@hotmail.com": Date.parse("2026-12-14T15:30:00Z"),
+  "mifacanha@hotmail.com": Date.parse("2026-12-16T03:00:00Z"),
   "paollalira.tech@gmail.com": Date.parse("2026-12-14T15:30:00Z"),
 };
 
@@ -1303,6 +1303,91 @@ function getFirebaseAdminAuth() {
   return getAdminAuth(adminApp);
 }
 
+interface CachedClinicMembership {
+  active: boolean;
+  clinicId: string;
+  ownerUid: string;
+  role: "recepcao" | "medico";
+  cachedAt: number;
+}
+
+const CLINIC_MEMBERSHIP_CACHE_TTL_MS = 30_000;
+const clinicMembershipCache = new Map<string, CachedClinicMembership | null>();
+
+async function fetchActiveClinicMembershipFromFirestore(
+  uid: string,
+  idToken: string
+): Promise<CachedClinicMembership | null> {
+  const now = Date.now();
+  if (clinicMembershipCache.has(uid)) {
+    const cached = clinicMembershipCache.get(uid) ?? null;
+    if (cached && now - cached.cachedAt < CLINIC_MEMBERSHIP_CACHE_TTL_MS) {
+      return cached;
+    }
+  }
+
+  const projectId = firebaseConfig.projectId;
+  const databaseId =
+    (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId || "(default)";
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(databaseId)}/documents/clinic_memberships/${encodeURIComponent(
+    uid
+  )}`;
+
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+
+    if (response.status === 404 || response.status === 403) {
+      clinicMembershipCache.delete(uid);
+      return null;
+    }
+    if (!response.ok) {
+      return null;
+    }
+
+    const docJson = (await response.json()) as {
+      fields?: {
+        active?: { booleanValue?: boolean };
+        clinicId?: { stringValue?: string };
+        ownerUid?: { stringValue?: string };
+        role?: { stringValue?: string };
+      };
+    };
+
+    const fields = docJson.fields;
+    if (!fields || fields.active?.booleanValue !== true) {
+      clinicMembershipCache.delete(uid);
+      return null;
+    }
+
+    const role = fields.role?.stringValue === "recepcao" ? "recepcao" : "medico";
+    const entry: CachedClinicMembership = {
+      active: true,
+      clinicId: fields.clinicId?.stringValue || "",
+      ownerUid: fields.ownerUid?.stringValue || "",
+      role,
+      cachedAt: now,
+    };
+    clinicMembershipCache.set(uid, entry);
+    if (clinicMembershipCache.size > 1000) {
+      const cutoff = now - CLINIC_MEMBERSHIP_CACHE_TTL_MS;
+      for (const [k, item] of clinicMembershipCache.entries()) {
+        if (!item || item.cachedAt < cutoff) clinicMembershipCache.delete(k);
+      }
+    }
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
 async function requireVerifiedFirebaseUser(
   req: Request,
   res: Response,
@@ -1339,15 +1424,22 @@ async function requireVerifiedFirebaseUser(
   try {
     const decoded = await getFirebaseAdminAuth().verifyIdToken(idToken);
     if (!decoded.email_verified) {
-      res.status(403).json({
-        error:
-          lang === "en"
-            ? "Please verify your email address before accessing AI analysis."
-            : lang === "es"
-            ? "Verifique su correo electrónico antes de utilizar el análisis con IA."
-            : "Confirme seu e-mail antes de utilizar os recursos de IA.",
-      });
-      return;
+      const staffMembership = await fetchActiveClinicMembershipFromFirestore(
+        decoded.uid,
+        idToken
+      );
+      if (!staffMembership?.active) {
+        res.status(403).json({
+          error:
+            lang === "en"
+              ? "Please verify your email address before accessing AI analysis."
+              : lang === "es"
+              ? "Verifique su correo electrónico antes de utilizar el análisis con IA."
+              : "Confirme seu e-mail antes de utilizar os recursos de IA.",
+        });
+        return;
+      }
+      res.locals.clinicMembership = staffMembership;
     }
 
     res.locals.authUser = decoded;
@@ -1639,6 +1731,27 @@ async function requireActiveSubscriptionOrTrial(
           ? "Autenticación requerida."
           : "Autenticação necessária.",
     });
+    return;
+  }
+
+  // Active clinic staff members operate under the clinic's license without individual Stripe trials
+  const existingClinicMembership = res.locals.clinicMembership as
+    | CachedClinicMembership
+    | undefined;
+  const clinicMembership =
+    existingClinicMembership ??
+    (!isProMultiDevicePilotEmail(authUser.email)
+      ? await fetchActiveClinicMembershipFromFirestore(authUser.uid, idToken)
+      : null);
+  if (clinicMembership?.active) {
+    res.locals.clinicMembership = clinicMembership;
+    res.locals.userAccess = {
+      allowed: true,
+      subscriptionStatus: "active",
+      daysRemaining: 30,
+      cachedAt: Date.now(),
+    } satisfies CachedUserAccess;
+    next();
     return;
   }
 
@@ -3317,6 +3430,8 @@ async function startServer() {
           imageDataUrls,
           customFindingText,
           language,
+          patchMode,
+          templateRegions,
         } = req.body as {
           patient?: PatientContextPayload;
           exam?: ExamContextPayload;
@@ -3325,6 +3440,8 @@ async function startServer() {
           imageDataUrls?: string[];
           customFindingText?: string;
           language?: AppLang;
+          patchMode?: boolean;
+          templateRegions?: string[];
         };
 
         const lang = getLang(language);
@@ -3435,6 +3552,8 @@ async function startServer() {
 
       const isBreastExam = exam?.specialty === "BREAST";
       const isCervicometryExam = exam?.specialty === "CERVICOMETRY";
+      const isMorph1stExam = exam?.specialty === "OBSTETRIC_MORPH_1ST";
+      const isMorph2ndExam = exam?.specialty === "OBSTETRIC_MORPH_2ND";
 
       const systemInstruction =
         lang === "en"
@@ -3471,6 +3590,137 @@ DIRETRIZES OBRIGATÓRIAS:
         exam?.viewerMeasurements
       );
 
+      // Fast lightweight text-only template patch mode (Point 2):
+      // Polishes informal pathological findings into formal radiology prose ONLY for
+      // altered organ(s) and merges into the clinic's standardized normal mask on client.
+      const safeTemplateRegions = Array.isArray(templateRegions)
+        ? templateRegions
+            .filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+            .map((r) => r.trim().slice(0, 120))
+            .slice(0, 20)
+        : [];
+
+      if (patchMode && parsedImages.length === 0 && safeTemplateRegions.length > 0) {
+        const patchSchema = {
+          type: Type.OBJECT,
+          properties: {
+            isNormal: { type: Type.BOOLEAN },
+            alteredFindings: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  region: { type: Type.STRING },
+                  description: { type: Type.STRING },
+                  measurements: { type: Type.STRING },
+                },
+                required: ["region", "description"],
+              },
+            },
+            primaryDiagnosis: { type: Type.STRING },
+            differentialDiagnoses: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            classificationScore: { type: Type.STRING },
+            technicalLimitations: { type: Type.STRING },
+            medicalLiterature: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  guidelineOrStudy: { type: Type.STRING },
+                  organizationOrJournal: { type: Type.STRING },
+                  year: { type: Type.INTEGER },
+                  summaryOfEvidence: { type: Type.STRING },
+                },
+                required: [
+                  "guidelineOrStudy",
+                  "organizationOrJournal",
+                  "year",
+                  "summaryOfEvidence",
+                ],
+              },
+            },
+          },
+          required: [
+            "isNormal",
+            "alteredFindings",
+            "primaryDiagnosis",
+            "differentialDiagnoses",
+          ],
+        };
+
+        const patchLangLabel =
+          lang === "en"
+            ? "English"
+            : lang === "es"
+            ? "Spanish"
+            : "Brazilian Portuguese";
+
+        const patchSystemInstruction = `You are UltrAI Med, a senior attending radiologist in Diagnostic Ultrasound.
+The clinic ALREADY has a complete normal report template with these exact anatomical region headings:
+${safeTemplateRegions.map((r, i) => `${i + 1}. ${r}`).join("\n")}
+
+YOUR TASK (STRICT TEMPLATE-PATCH MODE):
+- Convert the physician's informal/shorthand pathological notes (and any measurements) into concise, objective, formal medical radiology prose strictly in ${patchLangLabel}.
+- Return ONLY the altered/affected anatomical structure(s) in "alteredFindings" — DO NOT repeat untouched normal organs (they are already filled by the clinic's standard normal mask).
+- Whenever an altered structure corresponds to one of the template headings listed above, copy that EXACT heading string into "alteredFindings[].region" so it replaces the normal sentence cleanly. If a finding requires a new heading, provide a clean anatomical heading.
+- If the exam is completely normal, set "isNormal": true, "alteredFindings": [], "differentialDiagnoses": [], and provide a direct normal conclusion in "primaryDiagnosis".
+- When altered, set "isNormal": false, write a crisp formal "primaryDiagnosis", include "classificationScore" ONLY when clinically applicable (e.g., TI-RADS, BI-RADS, Bosniak), include at most 1–2 concise "medicalLiterature" citations (ACR, AIUM, CBR, ISUOG, ESSR, Chammas & Cerri, Sans & Lapègue, Bailão), and never recommend immediate clinical conduct.
+- Strictly preserve Breast vs. Axillae separation (no axillae in BREAST) and Cervicometry exclusivity (only cervix in CERVICOMETRY).`;
+
+        const patchPrompt = `${contextText}
+
+PHYSICIAN NOTES / FINDINGS TO POLISH INTO FORMAL MEDICAL PROSE:
+${findingDescription}${
+          viewerMeasurementsText
+            ? `\nMANDATORY MEASUREMENTS TO INCLUDE: ${viewerMeasurementsText}`
+            : ""
+        }
+
+Return JSON matching the schema strictly in ${patchLangLabel}.`;
+
+        const patchResponse = await generateWithRetryAndFallback({
+          ai,
+          primaryModel: FALLBACK_FAST_MODEL,
+          fallbackModel: PRIMARY_CLINICAL_MODEL,
+          contents: { parts: [{ text: patchPrompt }] },
+          timeoutMs: 16_000,
+          retryBudgetMs: 10_000,
+          config: {
+            systemInstruction: patchSystemInstruction,
+            responseMimeType: "application/json",
+            responseSchema: patchSchema,
+          },
+          fallbackConfig: {
+            systemInstruction: patchSystemInstruction,
+            responseMimeType: "application/json",
+            responseSchema: patchSchema,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        });
+
+        const rawPatchText = (patchResponse.text ?? "")
+          .trim()
+          .replace(/^```(?:json)?\s*/i, "")
+          .replace(/\s*```$/, "")
+          .trim();
+        if (!rawPatchText) {
+          throw new Error(
+            lang === "en"
+              ? "The AI model returned an empty report patch. Please try again."
+              : lang === "es"
+              ? "El modelo de IA devolvió una respuesta vacía. Inténtelo de nuevo."
+              : "O modelo de IA retornou uma resposta vazia. Tente novamente."
+          );
+        }
+
+        const parsedPatch = JSON.parse(rawPatchText);
+        res.json({ reportPatch: parsedPatch });
+        return;
+      }
+
       const breastSeparationNote = isBreastExam
         ? lang === "en"
           ? "\nIMPORTANT: This is strictly a Breast ultrasound exam. Do NOT include axillae or axillary lymph nodes."
@@ -3485,6 +3735,20 @@ DIRETRIZES OBRIGATÓRIAS:
           : lang === "es"
           ? "\nIMPORTANTE: Este es exclusivamente un estudio de Cervicometría. Evalúe ÚNICAMENTE el cérvix (longitud cervical, orificio interno/embudización, canal endocervical, sludge). NO describa el útero/cuerpo uterino, miometrio, endometrio, ovarios/anexos, placenta ni biometría fetal."
           : "\nIMPORTANTE: Este exame é exclusivamente de Cervicometria. Avalie APENAS o colo uterino (comprimento cervical, orifício interno/afunilamento, canal endocervical e pesquisa de sludge). NÃO fale sobre o útero/corpo uterino, miométrio, endométrio, anexos/ovários, placenta ou biometria fetal."
+        : "";
+
+      const morphologicalProtocolNote = isMorph1stExam
+        ? lang === "en"
+          ? "\nIMPORTANT (1ST TRIMESTER MORPHOLOGICAL ULTRASOUND — 11 TO 14 WEEKS, ISUOG/FMF PROTOCOL): Organize Section 2 ('findings') systematically covering: (1) Fetal vitality, cardiac activity/FHR, and active movements; (2) Biometry (CRL/CCN and estimated gestational age, BPD when provided); (3) First-trimester chromosomal markers: Nuchal Translucency (NT), Nasal Bone (NB), Ductus Venosus (DV) waveform, and Tricuspid Regurgitation when evaluated; (4) Early fetal anatomy: cranial vault/midline falx/choroid plexuses ('butterfly' sign), stomach bubble, anterior abdominal wall and umbilical cord insertion, urinary bladder, and four extremities; (5) Placenta/trophoblast location, amniotic fluid, and uterine artery Doppler (Mean PI) when reported."
+          : lang === "es"
+          ? "\nIMPORTANTE (ECOGRAFÍA MORFOLÓGICA DEL 1.ER TRIMESTRE — 11 A 14 SEMANAS, PROTOCOLO ISUOG/FMF): Organice la Sección 2 ('findings') de forma sistemática cubriendo: (1) Vitalidad fetal, FCF y movimientos; (2) Biometría (LCC/CRL y edad gestacional estimada, DBP si se informa); (3) Marcadores cromosómicos del 1.er trimestre: Translucencia Nucal (TN), Hueso Nasal (HN), Ductus Venoso (DV) y flujo tricuspídeo si se evalúan; (4) Anatomía fetal temprana: calota craneal/hoz/plexos coroideos, cámara gástrica, pared abdominal anterior e inserción del cordón, vejiga y cuatro extremidades; (5) Placenta/trofoblasto, líquido amniótico y Doppler de arterias uterinas (IP medio) si se informa."
+          : "\nIMPORTANTE (ULTRASSONOGRAFIA MORFOLÓGICA DO 1º TRIMESTRE — 11 A 14 SEMANAS, PROTOCOLO ISUOG/FMF/FEBRASGO): Organize a Seção 2 ('findings') de forma sistemática cobrindo: (1) Vitalidade fetal, FCF e movimentação; (2) Biometria (CCN e idade gestacional estimada, DBP quando informado); (3) Marcadores cromossômicos do 1º trimestre: Translucência Nucal (TN), Osso Nasal (ON), Ducto Venoso (DV) e refluxo tricúspide quando avaliados; (4) Anatomia fetal precoce: calota craniana, foice e plexos coroides ('asa de borboleta'), estômago, parede abdominal anterior e inserção do cordão umbilical, bexiga e quatro membros; (5) Placenta/trofoblasto, líquido amniótico e Doppler das artérias uterinas (IP médio) quando informado."
+        : isMorph2ndExam
+        ? lang === "en"
+          ? "\nIMPORTANT (2ND TRIMESTER MORPHOLOGICAL / ANATOMY ULTRASOUND — 20 TO 24 WEEKS, ISUOG PROTOCOL): Organize Section 2 ('findings') systematically covering: (1) Fetal vitality, presentation, FHR, and movements; (2) Complete fetal biometry (BPD, OFD, HC, AC, FL, Estimated Fetal Weight by Hadlock when provided); (3) Cranium & CNS: skull contour, midline falx, cavum septi pellucidi (CSP), thalami, lateral cerebral ventricle atrium, cerebellum/TCD, cisterna magna, and nuchal fold; (4) Face: orbits/lenses, nasal bone, upper lip/palate, and fetal profile; (5) Thorax & Heart: lungs, diaphragm, visceral/cardiac situs, 4-chamber view, left/right ventricular outflow tracts (LVOT/RVOT), and 3-vessel-trachea (3VT) view; (6) Abdomen & Urinary Tract: abdominal wall, 3-vessel umbilical cord insertion, stomach, liver/gallbladder, bowel echogenicity, bilateral kidneys and AP renal pelvis, bladder with 2 umbilical arteries; (7) Spine (sagittal/axial/coronal) and Extremities (long bones, hands, feet); (8) Annexes: placenta location/grade, amniotic fluid (AFI/SDP), uterine artery Doppler (Mean PI) and transvaginal cervical length when reported."
+          : lang === "es"
+          ? "\nIMPORTANTE (ECOGRAFÍA MORFOLÓGICA DEL 2.º TRIMESTRE — 20 A 24 SEMANAS, PROTOCOLO ISUOG): Organice la Sección 2 ('findings') de forma sistemática cubriendo: (1) Vitalidad, presentación, FCF y movimientos; (2) Biometría completa (DBP, DOF, CC, CA, LF, peso fetal estimado por Hadlock si se informa); (3) Cráneo y SNC: calota, línea media, cavum del septum pellucidum (CSP), tálamos, atrio ventricular lateral, cerebelo/DTC, cisterna magna y pliegue nucal; (4) Cara: órbitas, hueso nasal, labio superior y perfil fetal; (5) Tórax y Corazón: pulmones, diafragma, situs, corte de 4 cámaras, tractos de salida (TSVI/TSVD) y 3 vasos-tráquea (3VT); (6) Abdomen y Tracto Urinario: pared abdominal, cordón de 3 vasos, estómago, hígado/vesícula, asas intestinales, riñones y pelvis renales AP, vejiga con 2 arterias umbilicales; (7) Columna vertebral y Extremidades (huesos largos, manos y pies); (8) Anexos: placenta, líquido amniótico (ILA/BVM), Doppler de arterias uterinas (IP medio) y cervicometría si se informa."
+          : "\nIMPORTANTE (ULTRASSONOGRAFIA MORFOLÓGICA DO 2º TRIMESTRE — 20 A 24 SEMANAS, PROTOCOLO ISUOG/FEBRASGO): Organize a Seção 2 ('findings') de forma sistemática cobrindo: (1) Vitalidade, apresentação, FCF e movimentação fetal; (2) Biometria fetal completa (DBP, DOF, CC, CA, CF e peso fetal estimado por Hadlock quando informado); (3) Crânio e SNC: calota craniana, linha média/foice, cavum do septo pelúcido (CSP), tálamos, átrio ventricular lateral, cerebelo/DTC, cisterna magna e prega nucal; (4) Face: órbitas/cristalinos, osso nasal, lábio superior e perfil fetal; (5) Tórax e Coração: campos pulmonares, diafragma, situs, corte de 4 câmaras, vias de saída (VSVE/VSVD) e 3 vasos e traqueia (3VT); (6) Abdome e Trato Urinário: integridade da parede abdominal, inserção do cordão com 3 vasos, estômago, fígado/vesícula, ecogenicidade intestinal, rins e pelves renais AP, bexiga contornada por 2 artérias umbilicais; (7) Coluna vertebral (planos sagital/axial/coronal) e Membros/Extremidades (ossos longos, mãos e pés); (8) Anexos: localização/grau placentário, líquido amniótico (ILA/MBV), Doppler das artérias uterinas (IP médio) e comprimento do colo uterino quando informados."
         : "";
 
       const measurementsMandatoryNote = viewerMeasurementsText
@@ -3517,7 +3781,7 @@ DIRETRIZES OBRIGATÓRIAS:
 ${contextText}
 
 FINDINGS / RADIOLOGIST REQUEST:
-${findingDescription}${multiImageNote}${breastSeparationNote}${cervicometryFocusNote}${measurementsMandatoryNote}
+${findingDescription}${multiImageNote}${breastSeparationNote}${cervicometryFocusNote}${morphologicalProtocolNote}${measurementsMandatoryNote}
 
 Generate the concise 4-section structured report in JSON matching the specified schema. Include both altered findings (if any) and normal regional structures in "findings". All descriptive fields MUST be in English.`
           : lang === "es"
@@ -3532,7 +3796,7 @@ Generate the concise 4-section structured report in JSON matching the specified 
 ${contextText}
 
 HALLAZGOS / SOLICITUD DEL MÉDICO:
-${findingDescription}${multiImageNote}${breastSeparationNote}${cervicometryFocusNote}${measurementsMandatoryNote}
+${findingDescription}${multiImageNote}${breastSeparationNote}${cervicometryFocusNote}${morphologicalProtocolNote}${measurementsMandatoryNote}
 
 Genere el informe estructurado conciso de 4 secciones en JSON según el esquema especificado. Incluya tanto los hallazgos alterados (si los hay) como las estructuras regionales normales en "findings". Todos los campos descriptivos DEBEN estar en español.`
           : `MODO DE ENTRADA: ${
@@ -3546,7 +3810,7 @@ Genere el informe estructurado conciso de 4 secciones en JSON según el esquema 
 ${contextText}
 
 ACHADOS / SOLICITAÇÃO DO RADIOLOGISTA:
-${findingDescription}${multiImageNote}${breastSeparationNote}${cervicometryFocusNote}${measurementsMandatoryNote}
+${findingDescription}${multiImageNote}${breastSeparationNote}${cervicometryFocusNote}${morphologicalProtocolNote}${measurementsMandatoryNote}
 
 Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o schema especificado, incluindo eventuais achados alterados e as demais estruturas normais da região em "findings".`;
 
@@ -3659,7 +3923,9 @@ Gere o laudo estruturado enxuto e objetivo de 4 seções em JSON conforme o sche
     "POCUS_FAST",
     "PELVIC_GYN",
     "OBSTETRIC_INITIAL",
+    "OBSTETRIC_MORPH_1ST",
     "OBSTETRIC_SECOND_TRIMESTER",
+    "OBSTETRIC_MORPH_2ND",
     "OBSTETRIC_THIRD_TRIMESTER",
     "CERVICOMETRY",
     "VASCULAR_DOPPLER",
@@ -3749,11 +4015,17 @@ RULES:
 3. patientBirthDate: Extract the patient's date of birth if visible on the monitor header (labeled DOB / DN / D.N. / Nasc / Birth, OR a clearly older date printed next to the patient's name/sex/age that is distinct from the exam date). Format strictly as DD/MM/YYYY. Return "" if absent or ambiguous.
 4. patientAge: Integer age in years if printed on the monitor (e.g., "42Y", "042Y", "35a", "58 anos", "35Y 4M"). Return 0 if absent or unclear.
 5. patientGender: Return "M" or "F" if printed on the monitor header (M/F, Male/Female, Masc/Fem, Masculino/Feminino). Otherwise return "".
-6. specialty: Return ONE exact code from this list if clearly identifiable from the monitor exam preset/label (e.g., ABD/Abdome -> ABDOMEN, GIN/Pelv/TV -> PELVIC_GYN, Cervicometria/Cervix/Colo -> CERVICOMETRY, OB/Obst/Morf -> OBSTETRIC_SECOND_TRIMESTER or OBSTETRIC_INITIAL/THIRD, Tir/Thyroid -> THYROID, Mama/Breast -> BREAST, Rim/Renal/Urin -> URINARY_KIDNEYS, Vasc/Doppler/Carot -> VASCULAR_DOPPLER, Partes Moles/Parede -> SOFT_TISSUES, Olho/Ocular/Órbita/Globo -> OCULAR, Ombro -> MSK_SHOULDER, Joelho -> MSK_KNEE, etc.) OR unmistakable sonographic anatomy, otherwise "":
-   ABDOMEN, CERVICAL, THYROID, BREAST, AXILLAE, URINARY_KIDNEYS, POCUS_FAST, PELVIC_GYN, OBSTETRIC_INITIAL, OBSTETRIC_SECOND_TRIMESTER, OBSTETRIC_THIRD_TRIMESTER, CERVICOMETRY, VASCULAR_DOPPLER, SOFT_TISSUES, OCULAR, MSK_SHOULDER, MSK_ARM, MSK_ELBOW, MSK_FOREARM, MSK_WRIST, MSK_HAND, MSK_HIP, MSK_THIGH, MSK_KNEE, MSK_LEG, MSK_ANKLE, MSK_FOOT
+6. specialty: Return ONE exact code from this list if clearly identifiable from the monitor exam preset/label (e.g., ABD/Abdome -> ABDOMEN, GIN/Pelv/TV -> PELVIC_GYN, Cervicometria/Cervix/Colo -> CERVICOMETRY, Morf 1°/TN/NT/11-14 -> OBSTETRIC_MORPH_1ST, Morf 2°/Morphology/Anatomia/20-24 -> OBSTETRIC_MORPH_2ND, OB/Obst -> OBSTETRIC_SECOND_TRIMESTER or OBSTETRIC_INITIAL/THIRD, Tir/Thyroid -> THYROID, Mama/Breast -> BREAST, Rim/Renal/Urin -> URINARY_KIDNEYS, Vasc/Doppler/Carot -> VASCULAR_DOPPLER, Partes Moles/Parede -> SOFT_TISSUES, Olho/Ocular/Órbita/Globo -> OCULAR, Ombro -> MSK_SHOULDER, Joelho -> MSK_KNEE, etc.) OR unmistakable sonographic anatomy, otherwise "":
+   ABDOMEN, CERVICAL, THYROID, BREAST, AXILLAE, URINARY_KIDNEYS, POCUS_FAST, PELVIC_GYN, OBSTETRIC_INITIAL, OBSTETRIC_MORPH_1ST, OBSTETRIC_SECOND_TRIMESTER, OBSTETRIC_MORPH_2ND, OBSTETRIC_THIRD_TRIMESTER, CERVICOMETRY, VASCULAR_DOPPLER, SOFT_TISSUES, OCULAR, MSK_SHOULDER, MSK_ARM, MSK_ELBOW, MSK_FOREARM, MSK_WRIST, MSK_HAND, MSK_HIP, MSK_THIGH, MSK_KNEE, MSK_LEG, MSK_ANKLE, MSK_FOOT
 7. transducer: Return ONE exact code ("CONVEX", "LINEAR", "SECTOR", "ENDOCAVITARY") if clearly identifiable from probe label (e.g., C1-5/4C/C5-1/C5-2/SC6-1 -> CONVEX; L12-3/11L/12L/L14-5/ML6-15 -> LINEAR; EV9-4/IC5-9/RIC/V11-3/E8C -> ENDOCAVITARY; P4-2/S5-1/3Sc/M5Sc -> SECTOR) or unmistakable acoustic sector geometry, otherwise "".
 8. measurements: Array of caliper or biometry measurements printed on the ultrasound screen (e.g., {"label": "D1", "value": "4.2 cm"}, {"label": "BPD", "value": "52.3 mm"}, {"label": "Vol", "value": "14.5 mL"}). Ignore machine technical settings like MI, TIS, TIB, FPS, Freq (MHz), Depth (D 15cm), Gain (Gn), DR, or timestamps. Max 12 items. Return [] if none are visible.
-9. imageFindings: Write a concise, objective preliminary clinical description STRICTLY in ${findingsLangLabel} (1 to 3 short sentences, plain medical prose without markdown or bullet points) of what is actually visible in the ultrasound image (visualized organ/structure, echotexture/contours, focal lesions, cysts, calculi, wall thickening, fluid, dilation, Doppler flow, or normal sonographic appearance of the captured plane, incorporating any on-screen caliper measurements). This text will be reviewed and edited by the physician before generating the final report. If the image is not a readable ultrasound scan, return "".`;
+9. imageFindings: Write a concise, objective formal medical description STRICTLY in ${findingsLangLabel} (1 to 3 short sentences, plain medical prose without markdown or bullet points) of what is actually visible in the ultrasound image (visualized organ/structure, echotexture/contours, focal lesions, cysts, calculi, wall thickening, fluid, dilation, Doppler flow, or normal sonographic appearance of the captured plane, incorporating any on-screen caliper measurements). If the image is not a readable ultrasound scan, return "".
+10. reportPatch: Ready-to-use structured medical patch STRICTLY in ${findingsLangLabel} so the clinic can immediately insert this photo's findings into its standardized normal report mask without a second AI call:
+    - isNormal: true if the visualized structures appear sonographically normal without focal/diffuse pathology; false if any abnormality is present.
+    - alteredFindings: Array of { region, description, measurements } ONLY for structures with pathology OR structures carrying explicit on-screen measurements (leave [] if completely normal and no measurements). Use standard formal radiology phrasing. Never include axillae for BREAST; evaluate only cervix for CERVICOMETRY.
+    - primaryDiagnosis: Concise formal medical diagnostic impression in ${findingsLangLabel} (return "" if completely normal so the clinic's standard normal impression is used).
+    - differentialDiagnoses: Short array of relevant differentials ONLY if altered (return [] if normal).
+    - classificationScore: Applicable score (e.g., "TI-RADS 3", "BI-RADS 2") or "".`;
 
         const extractResponseSchema = {
           type: Type.OBJECT,
@@ -3777,6 +4049,37 @@ RULES:
               },
             },
             imageFindings: { type: Type.STRING },
+            reportPatch: {
+              type: Type.OBJECT,
+              properties: {
+                isNormal: { type: Type.BOOLEAN },
+                alteredFindings: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      region: { type: Type.STRING },
+                      description: { type: Type.STRING },
+                      measurements: { type: Type.STRING },
+                    },
+                    required: ["region", "description"],
+                  },
+                },
+                primaryDiagnosis: { type: Type.STRING },
+                differentialDiagnoses: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                classificationScore: { type: Type.STRING },
+              },
+              required: [
+                "isNormal",
+                "alteredFindings",
+                "primaryDiagnosis",
+                "differentialDiagnoses",
+                "classificationScore",
+              ],
+            },
           },
           required: [
             "patientName",
@@ -3788,6 +4091,7 @@ RULES:
             "transducer",
             "measurements",
             "imageFindings",
+            "reportPatch",
           ],
         };
 
@@ -3821,8 +4125,8 @@ RULES:
           primaryModel: PRIMARY_CLINICAL_MODEL,
           fallbackModel: FALLBACK_FAST_MODEL,
           contents,
-          timeoutMs: 24_000,
-          retryBudgetMs: 12_000,
+          timeoutMs: 28_000,
+          retryBudgetMs: 14_000,
           config: primaryExtractConfig,
           fallbackConfig: fallbackExtractConfig,
         });
@@ -3962,6 +4266,77 @@ RULES:
                 .slice(0, 1200)
             : "";
 
+        let cleanReportPatch:
+          | {
+              isNormal: boolean;
+              alteredFindings: Array<{
+                region: string;
+                description: string;
+                measurements?: string;
+              }>;
+              primaryDiagnosis?: string;
+              differentialDiagnoses?: string[];
+              classificationScore?: string;
+            }
+          | undefined;
+
+        if (parsed.reportPatch && typeof parsed.reportPatch === "object") {
+          const rp = parsed.reportPatch as Record<string, unknown>;
+          const isNormal = Boolean(rp.isNormal);
+          const rawAltered = Array.isArray(rp.alteredFindings)
+            ? rp.alteredFindings
+            : [];
+          const alteredFindings: Array<{
+            region: string;
+            description: string;
+            measurements?: string;
+          }> = [];
+          for (const item of rawAltered.slice(0, 10)) {
+            if (!item || typeof item !== "object") continue;
+            const obj = item as Record<string, unknown>;
+            const region =
+              typeof obj.region === "string" ? obj.region.trim().slice(0, 120) : "";
+            const description =
+              typeof obj.description === "string"
+                ? obj.description.replace(/\s+/g, " ").trim().slice(0, 1000)
+                : "";
+            const measurements =
+              typeof obj.measurements === "string"
+                ? obj.measurements.trim().slice(0, 200)
+                : "";
+            if (!region || !description) continue;
+            alteredFindings.push({
+              region,
+              description,
+              ...(measurements ? { measurements } : {}),
+            });
+          }
+          const primaryDiagnosis =
+            typeof rp.primaryDiagnosis === "string"
+              ? rp.primaryDiagnosis.replace(/\s+/g, " ").trim().slice(0, 500)
+              : "";
+          const differentialDiagnoses = Array.isArray(rp.differentialDiagnoses)
+            ? rp.differentialDiagnoses
+                .filter((d): d is string => typeof d === "string" && d.trim().length > 0)
+                .map((d) => d.trim().slice(0, 180))
+                .slice(0, 5)
+            : [];
+          const classificationScore =
+            typeof rp.classificationScore === "string"
+              ? rp.classificationScore.trim().slice(0, 80)
+              : "";
+
+          if (cleanImageFindings || alteredFindings.length > 0 || primaryDiagnosis) {
+            cleanReportPatch = {
+              isNormal,
+              alteredFindings,
+              ...(primaryDiagnosis ? { primaryDiagnosis } : {}),
+              ...(differentialDiagnoses.length > 0 ? { differentialDiagnoses } : {}),
+              ...(classificationScore ? { classificationScore } : {}),
+            };
+          }
+        }
+
         res.json({
           fields: {
             ...(rawName ? { patientName: rawName } : {}),
@@ -3975,6 +4350,7 @@ RULES:
               ? { measurements: cleanMeasurements }
               : {}),
             ...(cleanImageFindings ? { imageFindings: cleanImageFindings } : {}),
+            ...(cleanReportPatch ? { reportPatch: cleanReportPatch } : {}),
           },
         });
       } catch (err: unknown) {

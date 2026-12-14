@@ -14,6 +14,11 @@ import {
 } from './types/ultrasound';
 import { StandardizedRadiologyReport } from './types/report';
 import { ChatMessage } from './types/chat';
+import {
+  getNormalReportTemplate,
+  mergePatchIntoNormalTemplate,
+  ReportTemplatePatch,
+} from './data/normalReportTemplates';
 
 import { useLanguage } from './i18n/LanguageContext';
 
@@ -26,6 +31,7 @@ import { DataManagementModal } from './components/modal/DataManagementModal';
 import { RadiologyChatbot } from './components/chat/RadiologyChatbot';
 import { MeasurementsReferenceView } from './components/measurements/MeasurementsReferenceView';
 import { AuthAndPaywallScreen, AuthViewMode } from './components/auth/AuthAndPaywallScreen';
+import { FirstLoginPasswordChangeScreen } from './components/auth/FirstLoginPasswordChangeScreen';
 import { authService } from './services/authService';
 import {
   flushPendingInstallEvents,
@@ -44,17 +50,22 @@ import {
   ClinicChatMessage,
   ClinicDoctor,
   ClinicPayoutStatus,
+  ClinicPlanTier,
   ClinicProfile,
   ClinicQuote,
   ClinicQuoteStatus,
   ClinicRole,
+  ClinicStaffMember,
   ClinicViewTab,
   CreateClinicAppointmentInput,
   CreateClinicQuoteInput,
+  CreateClinicStaffInput,
   getDefaultTransducerForSpecialty,
   getTodayIsoDate,
+  resolveClinicPlanLimits,
 } from './types/clinic';
 import { clinicService, getClinicIdForUser } from './services/clinicService';
+import { clinicStaffService } from './services/clinicStaffService';
 import {
   LocalArchivedPdf,
   LocalFolderStatus,
@@ -192,6 +203,7 @@ export default function App() {
   const [clinicAppointments, setClinicAppointments] = useState<ClinicAppointment[]>([]);
   const [clinicMessages, setClinicMessages] = useState<ClinicChatMessage[]>([]);
   const [clinicQuotes, setClinicQuotes] = useState<ClinicQuote[]>([]);
+  const [clinicStaffMembers, setClinicStaffMembers] = useState<ClinicStaffMember[]>([]);
   const [seenChatMessageCount, setSeenChatMessageCount] = useState<number>(0);
   const hasLoadedInitialChatRef = useRef<boolean>(false);
   const [isLoadingClinic, setIsLoadingClinic] = useState<boolean>(false);
@@ -255,11 +267,24 @@ export default function App() {
   const [justGeneratedReport, setJustGeneratedReport] = useState<boolean>(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const extractRequestIdRef = useRef<number>(0);
+  const photoReadyDraftRef = useRef<{
+    examId: string;
+    imageUrl: string;
+    specialty: UltrasoundSpecialty | '';
+    findingText: string;
+    measurementsKey: string;
+    reportPatch: ReportTemplatePatch;
+  } | null>(null);
   const formTopRef = useRef<HTMLDivElement>(null);
   const reportSectionRef = useRef<HTMLDivElement>(null);
   const sessionRef = useRef<AuthSession | null>(null);
   const activeExamIdRef = useRef<string | null>(null);
   const isApplyingRemoteSyncRef = useRef<boolean>(false);
+
+  const buildMeasurementsSignature = (list: ExamMeasurement[]) =>
+    list
+      .map((m) => `${(m.label || '').trim().toLowerCase()}|${m.value.trim().toLowerCase()}`)
+      .join(';;');
 
   sessionRef.current = session;
   activeExamIdRef.current = activeExamId;
@@ -296,13 +321,25 @@ export default function App() {
     void flushPendingInstallEvents();
   }, [session]);
 
-  // UltrAI Med Clínica: carrega perfil da clínica e assina fila/agenda em tempo real (estritamente paollalira@outlook.com)
+  const hasClinicAccess = Boolean(session?.clinicAccessEnabled);
+  const isClinicOwner = Boolean(session?.clinicAccessEnabled && session?.isClinicOwner);
+  const activeClinicOwnerUid = session?.clinicOwnerUid || session?.accountId || '';
+  const activeClinicId =
+    session?.clinicId ||
+    clinicProfile?.clinicId ||
+    (activeClinicOwnerUid ? getClinicIdForUser(activeClinicOwnerUid) : '');
+  const effectiveClinicRole: ClinicRole = isClinicOwner
+    ? clinicRole
+    : session?.clinicRole || 'medico';
+
+  // UltrAI Med Clínica: carrega perfil da clínica e assina fila/agenda/equipe em tempo real (Gestor + Equipe autorizada)
   useEffect(() => {
-    if (!session?.clinicAccessEnabled || !session.accountId) {
+    if (!session?.clinicAccessEnabled || !session.accountId || session.mustChangePassword) {
       setClinicProfile(null);
       setClinicAppointments([]);
       setClinicMessages([]);
       setClinicQuotes([]);
+      setClinicStaffMembers([]);
       hasLoadedInitialChatRef.current = false;
       setActiveClinicAppointmentId(null);
       setIsLoadingClinic(false);
@@ -314,18 +351,25 @@ export default function App() {
     let unsubAppointments: (() => void) | null = null;
     let unsubMessages: (() => void) | null = null;
     let unsubQuotes: (() => void) | null = null;
-    const clinicId = getClinicIdForUser(session.accountId);
+    let unsubStaff: (() => void) | null = null;
+
+    const ownerUid = session.clinicOwnerUid || session.accountId;
+    const clinicId = session.clinicId || getClinicIdForUser(ownerUid);
+    const ownerMode = Boolean(session.isClinicOwner);
+    const assignedRole = session.clinicRole || 'medico';
     setIsLoadingClinic(true);
 
     void (async () => {
       try {
-        const ensured = await clinicService.ensureClinicProfile(
-          session.accountId,
-          session.name,
-          session.crm
-        );
-        if (cancelled) return;
-        setClinicProfile(ensured);
+        if (ownerMode) {
+          const ensured = await clinicService.ensureClinicProfile(
+            ownerUid,
+            session.name,
+            session.crm
+          );
+          if (cancelled) return;
+          setClinicProfile(ensured);
+        }
 
         unsubProfile = clinicService.subscribeClinicProfile(
           clinicId,
@@ -341,7 +385,7 @@ export default function App() {
 
         unsubAppointments = clinicService.subscribeClinicAppointments(
           clinicId,
-          session.accountId,
+          ownerUid,
           (list) => {
             if (!cancelled) {
               setClinicAppointments(list);
@@ -356,7 +400,7 @@ export default function App() {
 
         unsubMessages = clinicService.subscribeClinicMessages(
           clinicId,
-          session.accountId,
+          ownerUid,
           (list) => {
             if (!cancelled) {
               setClinicMessages(list);
@@ -371,18 +415,39 @@ export default function App() {
           }
         );
 
-        unsubQuotes = clinicService.subscribeClinicQuotes(
-          clinicId,
-          session.accountId,
-          (list) => {
-            if (!cancelled) {
-              setClinicQuotes(list);
+        if (ownerMode || assignedRole === 'recepcao') {
+          unsubQuotes = clinicService.subscribeClinicQuotes(
+            clinicId,
+            ownerUid,
+            (list) => {
+              if (!cancelled) {
+                setClinicQuotes(list);
+              }
+            },
+            (err) => {
+              console.error('Erro ao sincronizar orçamentos da clínica:', err);
             }
-          },
-          (err) => {
-            console.error('Erro ao sincronizar orçamentos da clínica:', err);
-          }
-        );
+          );
+        } else {
+          setClinicQuotes([]);
+        }
+
+        if (ownerMode) {
+          unsubStaff = clinicStaffService.subscribeClinicStaff(
+            clinicId,
+            ownerUid,
+            (members) => {
+              if (!cancelled) {
+                setClinicStaffMembers(members);
+              }
+            },
+            (err) => {
+              console.error('Erro ao sincronizar equipe da clínica:', err);
+            }
+          );
+        } else {
+          setClinicStaffMembers([]);
+        }
       } catch (err) {
         console.error('Erro ao inicializar UltrAI Med Clínica:', err);
         if (!cancelled) setIsLoadingClinic(false);
@@ -395,8 +460,38 @@ export default function App() {
       unsubAppointments?.();
       unsubMessages?.();
       unsubQuotes?.();
+      unsubStaff?.();
     };
-  }, [session?.accountId, session?.clinicAccessEnabled]);
+  }, [
+    session?.accountId,
+    session?.clinicAccessEnabled,
+    session?.clinicId,
+    session?.clinicOwnerUid,
+    session?.isClinicOwner,
+    session?.clinicRole,
+    session?.mustChangePassword,
+  ]);
+
+  // Garante que profissionais da equipe (Recepção / Médico) permaneçam sempre nas abas permitidas do seu perfil
+  useEffect(() => {
+    if (!hasClinicAccess || isClinicOwner) return;
+    if (
+      effectiveClinicRole === 'recepcao' &&
+      (clinicTab === 'diagnostic' ||
+        clinicTab === 'measurements' ||
+        clinicTab === 'clinic_settings' ||
+        clinicTab === 'clinic_finance')
+    ) {
+      setClinicTab('clinic_queue');
+    } else if (
+      effectiveClinicRole === 'medico' &&
+      (clinicTab === 'clinic_settings' || clinicTab === 'clinic_quotes')
+    ) {
+      setClinicTab(
+        typeof window !== 'undefined' && window.innerWidth >= 768 ? 'clinic_queue' : 'diagnostic'
+      );
+    }
+  }, [hasClinicAccess, isClinicOwner, effectiveClinicRole, clinicTab]);
 
   useEffect(() => {
     if (clinicTab === 'clinic_chat') {
@@ -545,6 +640,7 @@ export default function App() {
         if (switchedExam) {
           setActiveCaliperValue(null);
           extractRequestIdRef.current += 1;
+          photoReadyDraftRef.current = null;
           setIsExtractingImageFields(false);
           setExtractedFieldsNotice(null);
           setJustGeneratedReport(false);
@@ -809,6 +905,7 @@ export default function App() {
     setActiveCaliperValue(null);
     setInputMode(examImgs.length > 0 ? 'CAMERA_IMAGE' : 'TEXT_FINDING');
     extractRequestIdRef.current += 1;
+    photoReadyDraftRef.current = null;
     setIsExtractingImageFields(false);
     setExtractedFieldsNotice(null);
     setJustGeneratedReport(false);
@@ -983,6 +1080,10 @@ export default function App() {
           }
         }
 
+        const hadExistingTextBeforeExtract = Boolean(
+          (latestExam.manualFindingText || '').trim()
+        );
+
         if (fields.imageFindings) {
           const existingText = (latestExam.manualFindingText || '').trim();
           const newFinding = fields.imageFindings.trim();
@@ -1014,6 +1115,21 @@ export default function App() {
                   : 'Achados adicionais da foto'
             );
           }
+        }
+
+        if (!hadExistingTextBeforeExtract && fields.reportPatch) {
+          photoReadyDraftRef.current = {
+            examId: targetExamId,
+            imageUrl: imageDataUrl,
+            specialty: nextExam.specialty || '',
+            findingText: (nextExam.manualFindingText || '').trim(),
+            measurementsKey: buildMeasurementsSignature(
+              nextExam.viewerMeasurements || []
+            ),
+            reportPatch: fields.reportPatch,
+          };
+        } else {
+          photoReadyDraftRef.current = null;
         }
 
         if (patientChanged) {
@@ -1118,7 +1234,11 @@ export default function App() {
     setActiveTab('diagnostic');
 
     if (!targetExamId) return;
-    runImageFieldExtraction(toAppend[0], targetExamId);
+    // Lê automaticamente apenas na 1ª foto do exame; fotos adicionais são
+    // complementares (aparecem no visualizador/PDF) e não disparam nova IA.
+    if (firstNewIndex === 0) {
+      runImageFieldExtraction(toAppend[0], targetExamId);
+    }
   };
 
   const applyImageToActiveExam = (imageDataUrl: string) => {
@@ -1127,6 +1247,9 @@ export default function App() {
 
   const handleRemoveCapturedImage = (indexToRemove: number) => {
     if (indexToRemove < 0 || indexToRemove >= capturedImages.length) return;
+    if (indexToRemove === 0) {
+      photoReadyDraftRef.current = null;
+    }
     const nextImages = capturedImages.filter((_, idx) => idx !== indexToRemove);
     const nextOriginals = originalCapturedImages.filter((_, idx) => idx !== indexToRemove);
 
@@ -1272,13 +1395,45 @@ export default function App() {
       storageService.saveExam(updatedExam);
 
       const hasAttachedPhotos = capturedImages.length > 0;
-      const report = await aiRadiologyEngine.analyzeExam(updatedExam, patientForAnalysis, {
-        inputMode: hasAttachedPhotos ? 'CAMERA_IMAGE' : inputMode,
-        imageDataUrl: hasAttachedPhotos ? capturedImages[0] : undefined,
-        imageDataUrls: hasAttachedPhotos ? capturedImages : undefined,
-        customFindingText: findingText,
-        language: lang,
-      });
+      const readyDraft = photoReadyDraftRef.current;
+      const currentMeasSig = buildMeasurementsSignature(combinedViewerMeasurements);
+      const canReuseFirstPhotoDraft =
+        !activeReport &&
+        capturedImages.length >= 1 &&
+        Boolean(specialty) &&
+        Boolean(readyDraft) &&
+        readyDraft!.examId === currentExam.id &&
+        readyDraft!.imageUrl === capturedImages[0] &&
+        readyDraft!.findingText === findingText.trim() &&
+        readyDraft!.measurementsKey === currentMeasSig &&
+        (!readyDraft!.specialty || readyDraft!.specialty === specialty);
+
+      let report: StandardizedRadiologyReport;
+      if (canReuseFirstPhotoDraft && specialty && readyDraft) {
+        // Reaproveita o texto médico estruturado já devolvido na leitura da 1ª foto
+        // dentro da máscara padrão, sem gastar uma 2ª requisição de IA mesmo com
+        // fotos complementares anexadas.
+        const baseTemplate = getNormalReportTemplate(
+          specialty,
+          transducer,
+          lang,
+          updatedExam.id
+        );
+        report = mergePatchIntoNormalTemplate(
+          baseTemplate,
+          readyDraft.reportPatch,
+          combinedViewerMeasurements
+        );
+        photoReadyDraftRef.current = null;
+      } else {
+        report = await aiRadiologyEngine.analyzeExam(updatedExam, patientForAnalysis, {
+          inputMode: hasAttachedPhotos ? 'CAMERA_IMAGE' : inputMode,
+          imageDataUrl: hasAttachedPhotos ? capturedImages[0] : undefined,
+          imageDataUrls: hasAttachedPhotos ? [capturedImages[0]] : undefined,
+          customFindingText: findingText,
+          language: lang,
+        });
+      }
 
       if (session) {
         report.radiologistName = session.name;
@@ -1351,6 +1506,7 @@ export default function App() {
     setInputMode('TEXT_FINDING');
     setActiveReport(null);
     extractRequestIdRef.current += 1;
+    photoReadyDraftRef.current = null;
     setIsExtractingImageFields(false);
     setExtractedFieldsNotice(null);
     setJustGeneratedReport(false);
@@ -1360,7 +1516,7 @@ export default function App() {
     setActiveClinicAppointmentId(null);
     setClinicReleaseNotice(null);
     setActiveTab('diagnostic');
-    if (session?.clinicAccessEnabled) {
+    if (session?.clinicAccessEnabled && effectiveClinicRole !== 'recepcao') {
       setClinicTab('diagnostic');
     }
     pushWorkspaceToCloud(200);
@@ -1554,7 +1710,6 @@ export default function App() {
   const activePatient = patients.find((p) => p.id === activePatientId) || patients[0];
   const activeExam = exams.find((e) => e.id === activeExamId) || exams[0];
 
-  const hasClinicAccess = Boolean(session?.clinicAccessEnabled);
   const clinicBranding: ClinicBranding | null =
     hasClinicAccess && clinicProfile
       ? {
@@ -1595,6 +1750,7 @@ export default function App() {
   ).length;
 
   const handleChangeClinicRole = (nextRole: ClinicRole) => {
+    if (!isClinicOwner) return;
     setClinicRole(nextRole);
     if (
       nextRole === 'recepcao' &&
@@ -1630,14 +1786,17 @@ export default function App() {
     input: CreateClinicAppointmentInput,
     editingAppointmentId?: string
   ) => {
-    if (!session?.clinicAccessEnabled || !session.accountId) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
+    if (!session?.clinicAccessEnabled || !activeClinicId || !activeClinicOwnerUid) return;
     if (editingAppointmentId) {
-      await clinicService.updateAppointment(clinicId, editingAppointmentId, input);
+      await clinicService.updateAppointment(activeClinicId, editingAppointmentId, input);
     } else {
-      const createdId = await clinicService.createAppointment(clinicId, session.accountId, input);
+      const createdId = await clinicService.createAppointment(
+        activeClinicId,
+        activeClinicOwnerUid,
+        input
+      );
       if (prefillQuoteForModal) {
-        await clinicService.updateClinicQuote(clinicId, prefillQuoteForModal.quoteId, {
+        await clinicService.updateClinicQuote(activeClinicId, prefillQuoteForModal.quoteId, {
           status: 'CONVERTIDO',
           convertedAppointmentId: createdId,
         });
@@ -1653,33 +1812,28 @@ export default function App() {
     text: string;
     priority: 'normal' | 'urgente';
   }) => {
-    if (!session?.clinicAccessEnabled || !session.accountId) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.sendClinicMessage(clinicId, session.accountId, input);
+    if (!session?.clinicAccessEnabled || !activeClinicId || !activeClinicOwnerUid) return;
+    await clinicService.sendClinicMessage(activeClinicId, activeClinicOwnerUid, input);
   };
 
   const handleDeleteClinicMessage = async (messageId: string) => {
-    if (!session?.clinicAccessEnabled || !session.accountId) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.deleteClinicMessage(clinicId, messageId);
+    if (!session?.clinicAccessEnabled || !activeClinicId) return;
+    await clinicService.deleteClinicMessage(activeClinicId, messageId);
   };
 
   const handleCreateClinicQuote = async (input: CreateClinicQuoteInput) => {
-    if (!session?.clinicAccessEnabled || !session.accountId) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.createClinicQuote(clinicId, session.accountId, input);
+    if (!session?.clinicAccessEnabled || !activeClinicId || !activeClinicOwnerUid) return;
+    await clinicService.createClinicQuote(activeClinicId, activeClinicOwnerUid, input);
   };
 
   const handleUpdateClinicQuoteStatus = async (quoteId: string, status: ClinicQuoteStatus) => {
-    if (!session?.clinicAccessEnabled || !session.accountId) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.updateClinicQuote(clinicId, quoteId, { status });
+    if (!session?.clinicAccessEnabled || !activeClinicId) return;
+    await clinicService.updateClinicQuote(activeClinicId, quoteId, { status });
   };
 
   const handleDeleteClinicQuote = async (quoteId: string) => {
-    if (!session?.clinicAccessEnabled || !session.accountId) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.deleteClinicQuote(clinicId, quoteId);
+    if (!session?.clinicAccessEnabled || !activeClinicId) return;
+    await clinicService.deleteClinicQuote(activeClinicId, quoteId);
   };
 
   const handleConvertQuoteToAppointment = (quote: ClinicQuote) => {
@@ -1694,9 +1848,8 @@ export default function App() {
       payoutStatus?: ClinicPayoutStatus;
     }
   ) => {
-    if (!session?.clinicAccessEnabled || !session.accountId) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.updateAppointmentFinance(clinicId, appointmentId, updates);
+    if (!isClinicOwner || !activeClinicId) return;
+    await clinicService.updateAppointmentFinance(activeClinicId, appointmentId, updates);
   };
 
   const handleSettleDoctorPayouts = async (
@@ -1706,29 +1859,101 @@ export default function App() {
       doctorPayoutAmount: number;
     }>
   ) => {
-    if (!session?.clinicAccessEnabled || !session.accountId) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.settleDoctorPayouts(clinicId, items);
+    if (!isClinicOwner || !activeClinicId) return;
+    await clinicService.settleDoctorPayouts(activeClinicId, items);
   };
 
   const handleSaveClinicFinanceConfig = async (updates: {
     doctors?: ClinicDoctor[];
     examPrices?: Record<string, number>;
   }) => {
-    if (!session?.clinicAccessEnabled || !session.accountId) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.saveClinicFinanceConfig(clinicId, updates);
+    if (!isClinicOwner || !activeClinicId) return;
+    await clinicService.saveClinicFinanceConfig(activeClinicId, updates);
+  };
+
+  const handleCreateClinicStaffMember = async (input: CreateClinicStaffInput) => {
+    if (!isClinicOwner || !activeClinicId || !activeClinicOwnerUid) {
+      throw new Error('Somente o gestor da clínica pode criar acessos da equipe.');
+    }
+    const planLimits = resolveClinicPlanLimits(clinicProfile);
+    const created = await clinicStaffService.createClinicStaffMember(
+      activeClinicId,
+      activeClinicOwnerUid,
+      input,
+      planLimits
+    );
+
+    if (created.member.role === 'medico' && clinicProfile) {
+      const existingDoctors = clinicProfile.doctors || [];
+      const cleanCrm = created.member.crm.trim().toUpperCase();
+      const cleanName = created.member.name.trim().toLowerCase();
+      const alreadyListed = existingDoctors.some(
+        (doc) =>
+          (cleanCrm !== '' && (doc.crm || '').trim().toUpperCase() === cleanCrm) ||
+          (doc.name || '').trim().toLowerCase() === cleanName
+      );
+      if (!alreadyListed) {
+        const newDoctorEntry: ClinicDoctor = {
+          id: `doc-${created.member.uid}`,
+          name: created.member.name,
+          crm: created.member.crm,
+          repasseType: 'percent',
+          repasseValue: 50,
+        };
+        await clinicService
+          .saveClinicFinanceConfig(activeClinicId, {
+            doctors: [...existingDoctors, newDoctorEntry],
+          })
+          .catch((err) => {
+            console.error('Aviso ao sincronizar médico na lista da clínica:', err);
+          });
+      }
+    }
+
+    return created;
+  };
+
+  const handleToggleStaffActive = async (memberUid: string, active: boolean) => {
+    if (!isClinicOwner) return;
+    const targetMember = clinicStaffMembers.find((m) => m.uid === memberUid);
+    const planLimits = resolveClinicPlanLimits(clinicProfile);
+    await clinicStaffService.setStaffMemberActive(
+      memberUid,
+      active,
+      active && targetMember && activeClinicId && activeClinicOwnerUid
+        ? {
+            clinicId: activeClinicId,
+            ownerUid: activeClinicOwnerUid,
+            role: targetMember.role,
+            planLimits,
+          }
+        : undefined
+    );
+  };
+
+  const handleChangeClinicPlan = async (tier: ClinicPlanTier) => {
+    if (!isClinicOwner || !activeClinicId) return;
+    await clinicService.saveClinicPlanConfig(activeClinicId, tier);
+  };
+
+  const handleSendStaffPasswordReset = async (email: string) => {
+    if (!isClinicOwner) return;
+    await clinicStaffService.sendStaffPasswordReset(email);
+  };
+
+  const handleRemoveClinicStaffMember = async (memberUid: string) => {
+    if (!isClinicOwner) return;
+    await clinicStaffService.removeClinicStaffMember(memberUid);
   };
 
   const handleClinicCheckIn = async (apt: ClinicAppointment) => {
-    if (!session?.clinicAccessEnabled) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.transitionAppointmentStatus(clinicId, apt.appointmentId, 'AGUARDANDO');
+    if (!session?.clinicAccessEnabled || !activeClinicId) return;
+    await clinicService.transitionAppointmentStatus(activeClinicId, apt.appointmentId, 'AGUARDANDO');
   };
 
   const handleStartClinicExam = async (apt: ClinicAppointment) => {
-    if (!session?.clinicAccessEnabled) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
+    if (!session?.clinicAccessEnabled || !activeClinicId) return;
+    const clinicId = activeClinicId;
 
     const existingExam = apt.examId ? storageService.getExamById(apt.examId) : undefined;
     let targetExamId = existingExam?.id || '';
@@ -1798,6 +2023,7 @@ export default function App() {
   const handleFinalizeAndReleaseToReception = async () => {
     if (
       !session?.clinicAccessEnabled ||
+      !activeClinicId ||
       !activeClinicAppointment ||
       !activeReport ||
       !activeExam ||
@@ -1805,7 +2031,7 @@ export default function App() {
     ) {
       return;
     }
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
+    const clinicId = activeClinicId;
     setIsFinalizingClinicReport(true);
     try {
       const reportToRelease: StandardizedRadiologyReport = {
@@ -1891,27 +2117,23 @@ export default function App() {
   };
 
   const handleClinicMarkDelivered = async (apt: ClinicAppointment) => {
-    if (!session?.clinicAccessEnabled) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.transitionAppointmentStatus(clinicId, apt.appointmentId, 'ENTREGUE');
+    if (!session?.clinicAccessEnabled || !activeClinicId) return;
+    await clinicService.transitionAppointmentStatus(activeClinicId, apt.appointmentId, 'ENTREGUE');
   };
 
   const handleClinicReopenToWaiting = async (apt: ClinicAppointment) => {
-    if (!session?.clinicAccessEnabled) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.transitionAppointmentStatus(clinicId, apt.appointmentId, 'AGUARDANDO');
+    if (!session?.clinicAccessEnabled || !activeClinicId) return;
+    await clinicService.transitionAppointmentStatus(activeClinicId, apt.appointmentId, 'AGUARDANDO');
   };
 
   const handleClinicCancelAppointment = async (apt: ClinicAppointment) => {
-    if (!session?.clinicAccessEnabled) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.transitionAppointmentStatus(clinicId, apt.appointmentId, 'CANCELADO');
+    if (!session?.clinicAccessEnabled || !activeClinicId) return;
+    await clinicService.transitionAppointmentStatus(activeClinicId, apt.appointmentId, 'CANCELADO');
   };
 
   const handleClinicDeleteAppointment = async (apt: ClinicAppointment) => {
-    if (!session?.clinicAccessEnabled) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.deleteAppointment(clinicId, apt.appointmentId);
+    if (!session?.clinicAccessEnabled || !activeClinicId) return;
+    await clinicService.deleteAppointment(activeClinicId, apt.appointmentId);
     if (activeClinicAppointmentId === apt.appointmentId) {
       setActiveClinicAppointmentId(null);
     }
@@ -1958,18 +2180,20 @@ export default function App() {
     rooms: string[];
     doctors: ClinicDoctor[];
   }) => {
-    if (!session?.clinicAccessEnabled) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-    await clinicService.saveClinicProfile(clinicId, updates);
+    if (!isClinicOwner || !activeClinicId) return;
+    await clinicService.saveClinicProfile(activeClinicId, updates);
   };
 
   const handleSaveClinicLogo = async (nextLogoDataUrl: string) => {
-    if (!session?.clinicAccessEnabled) return;
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
+    if (!isClinicOwner || !activeClinicId || !activeClinicOwnerUid) return;
     const baseProfile =
       clinicProfile ||
-      (await clinicService.ensureClinicProfile(session.accountId, session.name, session.crm));
-    await clinicService.saveClinicProfile(clinicId, {
+      (await clinicService.ensureClinicProfile(
+        activeClinicOwnerUid,
+        session?.name || '',
+        session?.crm || ''
+      ));
+    await clinicService.saveClinicProfile(activeClinicId, {
       name: baseProfile.name,
       cnpj: baseProfile.cnpj,
       address: baseProfile.address,
@@ -2006,9 +2230,8 @@ export default function App() {
       const state = await localClinicArchiveService.selectClinicFolder();
       setLocalFolderStatus(state.status);
       setLocalFolderName(state.folderName);
-      if (state.folderName) {
-        const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-        void clinicService.saveClinicLocalFolderName(clinicId, state.folderName);
+      if (state.folderName && isClinicOwner && activeClinicId) {
+        void clinicService.saveClinicLocalFolderName(activeClinicId, state.folderName);
       }
       if (state.status === 'ready') {
         setLocalArchiveNotice({
@@ -2103,7 +2326,8 @@ export default function App() {
       }
     }
 
-    const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
+    if (!activeClinicId) return;
+    const clinicId = activeClinicId;
     setArchivingAppointmentId(apt.appointmentId);
     setLocalArchiveNotice(null);
 
@@ -2227,9 +2451,8 @@ export default function App() {
       const linkedApt = clinicAppointments.find(
         (a) => a.localPdfRelativePath === file.relativePath
       );
-      if (linkedApt) {
-        const clinicId = clinicProfile?.clinicId || getClinicIdForUser(session.accountId);
-        await clinicService.clearAppointmentLocalArchive(clinicId, linkedApt.appointmentId);
+      if (linkedApt && activeClinicId) {
+        await clinicService.clearAppointmentLocalArchive(activeClinicId, linkedApt.appointmentId);
       }
 
       setLocalArchiveNotice({
@@ -2259,6 +2482,9 @@ export default function App() {
     setActiveTab('diagnostic');
     setClinicProfile(null);
     setClinicAppointments([]);
+    setClinicMessages([]);
+    setClinicQuotes([]);
+    setClinicStaffMembers([]);
     setActiveClinicAppointmentId(null);
     setClinicReleaseNotice(null);
     setLocalArchiveNotice(null);
@@ -2315,6 +2541,21 @@ export default function App() {
               ensureBlankActiveExam();
             }
           }}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
+  if (session.mustChangePassword) {
+    return (
+      <>
+        <FirstLoginPasswordChangeScreen
+          session={session}
+          onCompleted={(updatedSession) => {
+            setSession(updatedSession);
+          }}
+          onLogout={handleLogout}
         />
         <OfflineIndicator />
       </>
@@ -2570,9 +2811,14 @@ export default function App() {
             onOpenBackup={() => setIsBackupModalOpen(true)}
             onNewExam={handleNewBlankReport}
             onQuickNewAppointment={() => openNewAppointmentModal(getTodayIsoDate(), 'AGUARDANDO')}
-            onEditLogo={() => setIsLogoModalOpen(true)}
-            activeRole={clinicRole}
+            onEditLogo={() => {
+              if (isClinicOwner) setIsLogoModalOpen(true);
+            }}
+            activeRole={effectiveClinicRole}
             onChangeRole={handleChangeClinicRole}
+            canSwitchRole={isClinicOwner}
+            canEditLogo={isClinicOwner}
+            staffDisplayName={session.name}
             waitingCount={clinicWaitingCount}
             inExamCount={clinicInExamCount}
             reportedReadyCount={clinicReportedReadyCount}
@@ -2586,7 +2832,7 @@ export default function App() {
                 <ClinicQueueView
                   clinicProfile={clinicProfile}
                   appointments={clinicAppointments}
-                  activeRole={clinicRole}
+                  activeRole={effectiveClinicRole}
                   isLoading={isLoadingClinic}
                   activeClinicAppointmentId={activeClinicAppointmentId}
                   onNewWalkIn={() => openNewAppointmentModal(getTodayIsoDate(), 'AGUARDANDO')}
@@ -2605,7 +2851,7 @@ export default function App() {
                 <ClinicScheduleView
                   clinicProfile={clinicProfile}
                   appointments={clinicAppointments}
-                  activeRole={clinicRole}
+                  activeRole={effectiveClinicRole}
                   onNewAppointmentForDate={(dateIso) =>
                     openNewAppointmentModal(dateIso, 'AGENDADO')
                   }
@@ -2618,12 +2864,13 @@ export default function App() {
                   onCancelAppointment={handleClinicCancelAppointment}
                   onDownloadReportPdf={handleDownloadClinicAppointmentPdf}
                 />
-              ) : clinicTab === 'clinic_quotes' ? (
+              ) : clinicTab === 'clinic_quotes' &&
+                (isClinicOwner || effectiveClinicRole === 'recepcao') ? (
                 <ClinicQuotesView
                   clinicProfile={clinicProfile}
                   quotes={clinicQuotes}
                   appointments={clinicAppointments}
-                  activeRole={clinicRole}
+                  activeRole={effectiveClinicRole}
                   onCreateQuote={handleCreateClinicQuote}
                   onUpdateQuoteStatus={handleUpdateClinicQuoteStatus}
                   onDeleteQuote={handleDeleteClinicQuote}
@@ -2633,7 +2880,7 @@ export default function App() {
                 <ClinicHistoryView
                   clinicProfile={clinicProfile}
                   appointments={clinicAppointments}
-                  roleView={clinicRole}
+                  roleView={effectiveClinicRole}
                   localFolderStatus={localFolderStatus}
                   localFolderName={localFolderName}
                   isBusyFolderAction={isBusyFolderAction}
@@ -2660,23 +2907,42 @@ export default function App() {
                 <ClinicChatView
                   clinicProfile={clinicProfile}
                   messages={clinicMessages}
-                  activeRole={clinicRole}
-                  defaultSenderName={session.name || 'Gestor'}
+                  activeRole={effectiveClinicRole}
+                  defaultSenderName={
+                    session.name ||
+                    (effectiveClinicRole === 'recepcao'
+                      ? 'Recepção'
+                      : effectiveClinicRole === 'medico'
+                        ? 'Médico'
+                        : 'Gestor')
+                  }
                   onSendMessage={handleSendClinicMessage}
                   onDeleteMessage={handleDeleteClinicMessage}
                 />
-              ) : clinicTab === 'clinic_finance' ? (
+              ) : clinicTab === 'clinic_finance' &&
+                (isClinicOwner || effectiveClinicRole === 'medico') ? (
                 <ClinicFinanceView
                   clinicProfile={clinicProfile}
                   appointments={clinicAppointments}
-                  activeRole={clinicRole}
+                  activeRole={effectiveClinicRole}
+                  lockedDoctorName={
+                    !isClinicOwner && effectiveClinicRole === 'medico' ? session.name : undefined
+                  }
+                  lockedDoctorCrm={
+                    !isClinicOwner && effectiveClinicRole === 'medico' ? session.crm : undefined
+                  }
                   onUpdateAppointmentFinance={handleUpdateAppointmentFinance}
                   onSettleDoctorPayouts={handleSettleDoctorPayouts}
                   onSaveFinanceConfig={handleSaveClinicFinanceConfig}
                 />
-              ) : clinicTab === 'clinic_settings' ? (
+              ) : clinicTab === 'clinic_settings' && isClinicOwner ? (
                 <ClinicSettingsView
                   clinicProfile={clinicProfile}
+                  staffMembers={clinicStaffMembers}
+                  onCreateStaffMember={handleCreateClinicStaffMember}
+                  onToggleStaffActive={handleToggleStaffActive}
+                  onSendStaffPasswordReset={handleSendStaffPasswordReset}
+                  onRemoveStaffMember={handleRemoveClinicStaffMember}
                   onOpenLogoEditor={() => setIsLogoModalOpen(true)}
                   localFolderStatus={localFolderStatus}
                   localFolderName={localFolderName}
@@ -2686,11 +2952,31 @@ export default function App() {
                   onDisconnectLocalFolder={() => void handleDisconnectLocalFolder()}
                   onSaveIndexBackupToFolder={() => void handleSaveIndexBackupToFolder()}
                   onSaveProfile={handleSaveClinicProfile}
+                  onChangeClinicPlan={isClinicOwner ? handleChangeClinicPlan : undefined}
                 />
-              ) : clinicTab === 'measurements' ? (
+              ) : clinicTab === 'measurements' && effectiveClinicRole !== 'recepcao' ? (
                 <MeasurementsReferenceView />
-              ) : (
+              ) : effectiveClinicRole !== 'recepcao' ? (
                 renderReportStation()
+              ) : (
+                <ClinicQueueView
+                  clinicProfile={clinicProfile}
+                  appointments={clinicAppointments}
+                  activeRole={effectiveClinicRole}
+                  isLoading={isLoadingClinic}
+                  activeClinicAppointmentId={activeClinicAppointmentId}
+                  onNewWalkIn={() => openNewAppointmentModal(getTodayIsoDate(), 'AGUARDANDO')}
+                  onEditAppointment={(apt) => {
+                    setEditingAppointment(apt);
+                    setIsAppointmentModalOpen(true);
+                  }}
+                  onCheckIn={handleClinicCheckIn}
+                  onStartExam={handleStartClinicExam}
+                  onMarkDelivered={handleClinicMarkDelivered}
+                  onReopenToWaiting={handleClinicReopenToWaiting}
+                  onDownloadReportPdf={handleDownloadClinicAppointmentPdf}
+                  onDeleteAppointment={handleClinicDeleteAppointment}
+                />
               )}
             </main>
             <SupportFooter variant="app" />
@@ -2785,13 +3071,15 @@ export default function App() {
             onSelectAppointment={handleStartClinicExam}
             onQuickAdd={() => openNewAppointmentModal(getTodayIsoDate(), 'AGUARDANDO')}
           />
-          <ClinicLogoModal
-            isOpen={isLogoModalOpen}
-            onClose={() => setIsLogoModalOpen(false)}
-            clinicName={clinicProfile?.name || 'UltrAI Med Clínica'}
-            currentLogoDataUrl={clinicProfile?.logoDataUrl || ''}
-            onSaveLogo={handleSaveClinicLogo}
-          />
+          {isClinicOwner && (
+            <ClinicLogoModal
+              isOpen={isLogoModalOpen}
+              onClose={() => setIsLogoModalOpen(false)}
+              clinicName={clinicProfile?.name || 'UltrAI Med Clínica'}
+              currentLogoDataUrl={clinicProfile?.logoDataUrl || ''}
+              onSaveLogo={handleSaveClinicLogo}
+            />
+          )}
         </>
       )}
 

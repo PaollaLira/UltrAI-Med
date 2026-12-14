@@ -3,6 +3,88 @@ import { StandardizedRadiologyReport } from './report';
 
 export type ClinicRole = 'gestor' | 'recepcao' | 'medico';
 
+export type ClinicStaffRole = 'recepcao' | 'medico';
+
+export type ClinicPlanTier = 'solo' | 'equipe' | 'custom';
+
+export interface ClinicPlanLimits {
+  tier: ClinicPlanTier;
+  label: string;
+  priceLabel: string;
+  maxDoctors: number;
+  maxReceptionists: number;
+}
+
+export const CLINIC_PLAN_PRESETS: Record<'solo' | 'equipe', ClinicPlanLimits> = {
+  solo: {
+    tier: 'solo',
+    label: 'UltrAI Med Clínica Solo',
+    priceLabel: 'R$ 99,90/mês',
+    maxDoctors: 1,
+    maxReceptionists: 1,
+  },
+  equipe: {
+    tier: 'equipe',
+    label: 'UltrAI Med Clínica Equipe',
+    priceLabel: 'R$ 199,90/mês',
+    maxDoctors: 3,
+    maxReceptionists: 3,
+  },
+};
+
+export function resolveClinicPlanLimits(profile?: ClinicProfile | null): ClinicPlanLimits {
+  const tier: ClinicPlanTier =
+    profile?.clinicPlan === 'solo' ||
+    profile?.clinicPlan === 'equipe' ||
+    profile?.clinicPlan === 'custom'
+      ? profile.clinicPlan
+      : 'equipe';
+
+  if (tier === 'solo') {
+    return CLINIC_PLAN_PRESETS.solo;
+  }
+  if (tier === 'equipe') {
+    return CLINIC_PLAN_PRESETS.equipe;
+  }
+  const maxDoctors =
+    typeof profile?.maxDoctors === 'number' && Number.isFinite(profile.maxDoctors)
+      ? Math.max(1, Math.min(25, Math.round(profile.maxDoctors)))
+      : 5;
+  const maxReceptionists =
+    typeof profile?.maxReceptionists === 'number' && Number.isFinite(profile.maxReceptionists)
+      ? Math.max(1, Math.min(10, Math.round(profile.maxReceptionists)))
+      : 3;
+  return {
+    tier: 'custom',
+    label: 'UltrAI Med Clínica Sob Medida',
+    priceLabel: 'Sob consulta',
+    maxDoctors,
+    maxReceptionists,
+  };
+}
+
+export interface ClinicStaffMember {
+  uid: string;
+  clinicId: string;
+  ownerUid: string;
+  email: string;
+  name: string;
+  role: ClinicStaffRole;
+  crm: string;
+  active: boolean;
+  mustChangePassword: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CreateClinicStaffInput {
+  name: string;
+  email: string;
+  role: ClinicStaffRole;
+  crm?: string;
+  tempPassword: string;
+}
+
 export type ClinicViewTab =
   | 'clinic_queue'
   | 'clinic_schedule'
@@ -56,6 +138,9 @@ export interface ClinicProfile {
   doctors: ClinicDoctor[];
   examPrices?: Record<string, number>;
   localArchiveFolderName?: string;
+  clinicPlan?: ClinicPlanTier;
+  maxDoctors?: number;
+  maxReceptionists?: number;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -186,12 +271,14 @@ export interface CreateClinicQuoteInput {
   createdByRole: ClinicRole;
 }
 
-export const DEFAULT_EXAM_PRICES_BRL: Partial<Record<UltrasoundSpecialty, number>> = {
+const DEFAULT_EXAM_PRICES_BRL: Partial<Record<UltrasoundSpecialty, number>> = {
   ABDOMEN: 220,
   URINARY_KIDNEYS: 200,
   PELVIC_GYN: 210,
   OBSTETRIC_INITIAL: 220,
+  OBSTETRIC_MORPH_1ST: 380,
   OBSTETRIC_SECOND_TRIMESTER: 320,
+  OBSTETRIC_MORPH_2ND: 420,
   OBSTETRIC_THIRD_TRIMESTER: 260,
   CERVICOMETRY: 180,
   THYROID: 200,
@@ -299,18 +386,6 @@ export const CLINIC_STATUS_META: Record<
   },
 };
 
-export const CLINIC_QUOTE_STATUS_META: Record<
-  ClinicQuoteStatus,
-  { label: string; textClass: string }
-> = {
-  RASCUNHO: { label: 'Em Aberto', textClass: 'text-sky-700 dark:text-sky-300' },
-  ENVIADO: { label: 'Em Aberto', textClass: 'text-sky-700 dark:text-sky-300' },
-  APROVADO: { label: 'Em Aberto', textClass: 'text-sky-700 dark:text-sky-300' },
-  CONVERTIDO: { label: 'Agendado', textClass: 'text-teal-800 dark:text-teal-300' },
-  REALIZADO: { label: 'Realizado', textClass: 'text-emerald-700 dark:text-emerald-400' },
-  RECUSADO: { label: 'Recusado', textClass: 'text-rose-700 dark:text-rose-400' },
-};
-
 export function getTodayIsoDate(): string {
   const now = new Date();
   const y = now.getFullYear();
@@ -343,7 +418,9 @@ export function getDefaultTransducerForSpecialty(
     case 'ABDOMEN':
     case 'URINARY_KIDNEYS':
     case 'POCUS_FAST':
+    case 'OBSTETRIC_MORPH_1ST':
     case 'OBSTETRIC_SECOND_TRIMESTER':
+    case 'OBSTETRIC_MORPH_2ND':
     case 'OBSTETRIC_THIRD_TRIMESTER':
       return 'CONVEX';
     case 'PELVIC_GYN':

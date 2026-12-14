@@ -30,6 +30,9 @@ interface ClinicSidebarProps {
   onEditLogo: () => void;
   activeRole: ClinicRole;
   onChangeRole: (role: ClinicRole) => void;
+  canSwitchRole?: boolean;
+  canEditLogo?: boolean;
+  staffDisplayName?: string;
   waitingCount: number;
   inExamCount: number;
   reportedReadyCount: number;
@@ -53,6 +56,9 @@ export const ClinicSidebar: React.FC<ClinicSidebarProps> = ({
   onEditLogo,
   activeRole,
   onChangeRole,
+  canSwitchRole = true,
+  canEditLogo = true,
+  staffDisplayName,
   waitingCount,
   inExamCount,
   reportedReadyCount,
@@ -93,6 +99,18 @@ export const ClinicSidebar: React.FC<ClinicSidebarProps> = ({
       visible: true,
     },
     {
+      id: 'diagnostic',
+      label: 'Estação de Laudo',
+      icon: Stethoscope,
+      visible: activeRole !== 'recepcao',
+    },
+    {
+      id: 'measurements',
+      label: 'Tabela de Medidas',
+      icon: Ruler,
+      visible: activeRole !== 'recepcao',
+    },
+    {
       id: 'clinic_chat',
       label: 'Chat Interno',
       icon: MessageSquare,
@@ -106,18 +124,6 @@ export const ClinicSidebar: React.FC<ClinicSidebarProps> = ({
       visible: activeRole === 'gestor' || activeRole === 'medico',
     },
     {
-      id: 'diagnostic',
-      label: 'Estação de Laudo',
-      icon: Stethoscope,
-      visible: activeRole !== 'recepcao',
-    },
-    {
-      id: 'measurements',
-      label: 'Tabela de Medidas',
-      icon: Ruler,
-      visible: activeRole !== 'recepcao',
-    },
-    {
       id: 'clinic_settings',
       label: 'Clínica e Equipe',
       icon: Settings,
@@ -125,78 +131,118 @@ export const ClinicSidebar: React.FC<ClinicSidebarProps> = ({
     },
   ];
 
+  const lockedRoleLabel =
+    activeRole === 'recepcao'
+      ? 'Recepção'
+      : activeRole === 'medico'
+        ? 'Médico'
+        : 'Gestor';
+
   return (
     <aside className="hidden md:flex md:flex-col w-60 lg:w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 min-h-[calc(100dvh-3.5rem)]">
       {/* Clinic Identity Header */}
       <div className="px-4 py-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={onEditLogo}
-            className="relative group shrink-0 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/50"
-            title="Editar logo da clínica"
-            aria-label="Editar logo da clínica"
-          >
-            {clinicProfile?.logoDataUrl ? (
-              <img
-                src={clinicProfile.logoDataUrl}
-                alt={clinicProfile.name}
-                className="w-10 h-10 rounded-lg object-contain bg-white border border-slate-200 dark:border-slate-700 p-0.5"
-              />
-            ) : (
-              <div className="w-10 h-10 rounded-lg bg-teal-50 dark:bg-teal-950/60 border border-teal-200/80 dark:border-teal-800/70 flex items-center justify-center">
-                <Building2 className="w-4 h-4 text-teal-800 dark:text-cyan-400" />
-              </div>
-            )}
-            <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-teal-800 dark:bg-cyan-600 text-white flex items-center justify-center shadow-xs">
-              <Pencil className="w-2.5 h-2.5" />
-            </span>
-          </button>
+          {canEditLogo ? (
+            <button
+              type="button"
+              onClick={onEditLogo}
+              className="relative group shrink-0 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/50"
+              title="Editar logo da clínica"
+              aria-label="Editar logo da clínica"
+            >
+              {clinicProfile?.logoDataUrl ? (
+                <img
+                  src={clinicProfile.logoDataUrl}
+                  alt={clinicProfile.name}
+                  className="w-10 h-10 rounded-lg object-contain bg-white border border-slate-200 dark:border-slate-700 p-0.5"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-lg bg-teal-50 dark:bg-teal-950/60 border border-teal-200/80 dark:border-teal-800/70 flex items-center justify-center">
+                  <Building2 className="w-4 h-4 text-teal-800 dark:text-cyan-400" />
+                </div>
+              )}
+              <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-teal-800 dark:bg-cyan-600 text-white flex items-center justify-center shadow-xs">
+                <Pencil className="w-2.5 h-2.5" />
+              </span>
+            </button>
+          ) : (
+            <div className="shrink-0 rounded-lg">
+              {clinicProfile?.logoDataUrl ? (
+                <img
+                  src={clinicProfile.logoDataUrl}
+                  alt={clinicProfile.name}
+                  className="w-10 h-10 rounded-lg object-contain bg-white border border-slate-200 dark:border-slate-700 p-0.5"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-lg bg-teal-50 dark:bg-teal-950/60 border border-teal-200/80 dark:border-teal-800/70 flex items-center justify-center">
+                  <Building2 className="w-4 h-4 text-teal-800 dark:text-cyan-400" />
+                </div>
+              )}
+            </div>
+          )}
           <div className="min-w-0 flex-1">
             <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
               {clinicProfile?.name || 'UltrAI Med Clínica'}
             </p>
-            <button
-              type="button"
-              onClick={onEditLogo}
-              className="text-[11px] font-medium text-teal-700 hover:text-teal-900 dark:text-cyan-400 dark:hover:text-cyan-300 transition-colors"
-            >
-              {clinicProfile?.logoDataUrl ? 'Editar logo da clínica' : 'Adicionar logo'}
-            </button>
+            {canEditLogo ? (
+              <button
+                type="button"
+                onClick={onEditLogo}
+                className="text-[11px] font-medium text-teal-700 hover:text-teal-900 dark:text-cyan-400 dark:hover:text-cyan-300 transition-colors"
+              >
+                {clinicProfile?.logoDataUrl ? 'Editar logo da clínica' : 'Adicionar logo'}
+              </button>
+            ) : (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {staffDisplayName || lockedRoleLabel}
+              </p>
+            )}
           </div>
         </div>
 
-        {/* Role Perspective Switcher */}
-        <div>
-          <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1.5">
-            Visão Operacional
-          </span>
-          <div
-            className="grid grid-cols-3 rounded-lg bg-slate-100 dark:bg-slate-800/90 p-0.5 border border-slate-200/70 dark:border-slate-700/70"
-            role="tablist"
-            aria-label="Perfil de operação da clínica"
-          >
-            {ROLE_OPTIONS.map((opt) => {
-              const active = activeRole === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => onChangeRole(opt.id)}
-                  className={`py-1 px-1.5 text-[11px] font-semibold rounded-md transition-colors truncate ${
-                    active
-                      ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-cyan-300 shadow-xs'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+        {/* Role Perspective Switcher (Gestor only) OR Locked Profile Indicator (Staff) */}
+        {canSwitchRole ? (
+          <div>
+            <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1.5">
+              Visão Operacional
+            </span>
+            <div
+              className="grid grid-cols-3 rounded-lg bg-slate-100 dark:bg-slate-800/90 p-0.5 border border-slate-200/70 dark:border-slate-700/70"
+              role="tablist"
+              aria-label="Perfil de operação da clínica"
+            >
+              {ROLE_OPTIONS.map((opt) => {
+                const active = activeRole === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => onChangeRole(opt.id)}
+                    className={`py-1 px-1.5 text-[11px] font-semibold rounded-md transition-colors truncate ${
+                      active
+                        ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-cyan-300 shadow-xs'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 px-2.5 py-1.5 flex items-center justify-between gap-2">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Perfil Ativo
+            </span>
+            <span className="text-[11px] font-bold text-teal-800 dark:text-cyan-300">
+              {lockedRoleLabel}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Primary Action */}

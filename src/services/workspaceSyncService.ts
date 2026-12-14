@@ -35,7 +35,7 @@ interface RemoteSyncWorkspaceDoc {
   expiresAt?: Timestamp;
 }
 
-export interface RemoteSyncMeta {
+interface RemoteSyncMeta {
   updatedByDevice: DeviceSlot;
   updatedBySessionId: string;
   clientRevision: number;

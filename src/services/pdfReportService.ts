@@ -109,7 +109,7 @@ function formatBirthDateForPdf(
   return birthDate;
 }
 
-export interface ExportReportPdfParams {
+interface ExportReportPdfParams {
   report: StandardizedRadiologyReport;
   patient: Patient;
   physicianName: string;

@@ -22,6 +22,7 @@ import {
   Loader2,
   ExternalLink,
   CalendarClock,
+  Building2,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { SupportFooter } from '../common/SupportFooter';
@@ -38,6 +39,7 @@ import {
 import { PWAInstallButton } from '../common/PWAInstallButton';
 import { BrandLogo } from '../common/BrandLogo';
 import { TrialCancellationSurveyModal } from './TrialCancellationSurveyModal';
+import { PlansShowcaseModal } from './PlansShowcaseModal';
 
 export type AuthViewMode =
   | 'login'
@@ -82,6 +84,11 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
     lang === 'en' ? en : lang === 'es' ? es : pt;
 
   const [viewMode, setViewMode] = useState<AuthViewMode>(initialMode);
+  const [isPlansModalOpen, setIsPlansModalOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const param = new URLSearchParams(window.location.search).get('planos');
+    return param === 'clinica' || param === '1';
+  });
 
   useEffect(() => {
     setViewMode(initialMode);
@@ -1069,6 +1076,38 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
               </form>
             )}
 
+            {/* Discreet Plans & Clinic Showcase Strip (Login & Register) */}
+            {(viewMode === 'login' || viewMode === 'register') && (
+              <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Building2 className="w-4 h-4 text-teal-700 dark:text-cyan-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 leading-snug">
+                      {tr(
+                        'Consultório ou clínica de ultrassonografia?',
+                        'Running an ultrasound practice or clinic?',
+                        '¿Tienes consultorio o clínica de ecografía?'
+                      )}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      {tr(
+                        'UltrAI Med Clínica com recepção, agenda, fila e financeiro a partir de R$ 99,90/mês.',
+                        'UltrAI Med Clinic with reception, schedule, queue & finance from R$ 99.90/mo.',
+                        'UltrAI Med Clínica con recepción, agenda, fila y finanzas desde R$ 99,90/mes.'
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsPlansModalOpen(true)}
+                  className="px-3.5 py-2 rounded-lg border border-teal-700/30 dark:border-cyan-500/40 bg-white dark:bg-slate-900 hover:bg-teal-50 dark:hover:bg-slate-800 text-teal-800 dark:text-cyan-300 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors self-start sm:self-center"
+                >
+                  {tr('Ver planos', 'View plans', 'Ver planes')}
+                </button>
+              </div>
+            )}
+
             {/* VIEW 3: PENDING EMAIL VERIFICATION */}
             {viewMode === 'verify_email' && (
               <div className="p-6 space-y-4">
@@ -1702,6 +1741,84 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
                   );
                 })()}
 
+                {/* Plans Overview Strip (Individual & Clinic Upgrade Path) */}
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
+                      <Building2 className="w-3.5 h-3.5 text-teal-700 dark:text-cyan-400 shrink-0" />
+                      <span>
+                        {tr(
+                          'Todos os Planos UltrAI Med',
+                          'All UltrAI Med Plans',
+                          'Todos los Planes UltrAI Med'
+                        )}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsPlansModalOpen(true)}
+                      className="text-xs font-semibold text-teal-700 hover:text-teal-800 dark:text-cyan-400 dark:hover:text-cyan-300 hover:underline whitespace-nowrap"
+                    >
+                      {tr('Comparar planos', 'Compare plans', 'Comparar planes')}
+                    </button>
+                  </div>
+
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 text-xs">
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-800 dark:text-slate-100">
+                          UltrAI Med
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
+                          1 médico · celular
+                        </span>
+                      </div>
+                      <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white shrink-0">
+                        R$ 49,90/mês
+                      </span>
+                    </div>
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-800 dark:text-slate-100">
+                          UltrAI Med Pro
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
+                          1 médico · celular + computador
+                        </span>
+                      </div>
+                      <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white shrink-0">
+                        R$ 59,90/mês
+                      </span>
+                    </div>
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-800 dark:text-slate-100">
+                          Clínica Solo
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
+                          1 médico · 1 recepção · 1 gestor
+                        </span>
+                      </div>
+                      <span className="font-mono tabular-nums font-bold text-teal-800 dark:text-cyan-300 shrink-0">
+                        R$ 99,90/mês
+                      </span>
+                    </div>
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-800 dark:text-slate-100">
+                          Clínica Equipe
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
+                          Até 3 médicos · até 3 recepções · 1 gestor
+                        </span>
+                      </div>
+                      <span className="font-mono tabular-nums font-bold text-teal-800 dark:text-cyan-300 shrink-0">
+                        R$ 199,90/mês
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -1726,6 +1843,18 @@ export const AuthAndPaywallScreen: React.FC<AuthAndPaywallScreenProps> = ({
         </div>
       </main>
       <SupportFooter variant="auth" />
+      <PlansShowcaseModal
+        isOpen={isPlansModalOpen}
+        onClose={() => setIsPlansModalOpen(false)}
+        isAuthenticated={Boolean(activeSession)}
+        onSelectIndividualTrial={() => {
+          if (activeSession) {
+            setViewMode('payment');
+          } else {
+            setViewMode('register');
+          }
+        }}
+      />
       {activeSession && (
         <TrialCancellationSurveyModal
           isOpen={isTrialCancelModalOpen}
